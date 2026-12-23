@@ -2127,9 +2127,7 @@ html {
   .overview-summary .metric-card { min-height: 100px; }
 }
 
-/* ==================== NEW DASHBOARD LAYOUT STYLES ====================
- * Two-column layout with health section and metrics grid
- * =============================================================================== */
+/* ==================== OVERVIEW DASHBOARD ==================== */
 
 .overview-toolbar {
   display: flex;
@@ -2273,32 +2271,35 @@ html {
   color: var(--primary-hover);
 }
 
-.dashboard-first-row {
-  display: grid;
-  grid-template-columns: 0.95fr 1.1fr;
-  gap: 16px;
-  margin-bottom: 24px;
-  align-items: start;
+.content:has(> .dashboard-overview) {
+  margin-inline: auto;
+}
+
+.dashboard-overview {
+  max-width: 1320px;
+  margin-inline: auto;
+  container-type: inline-size;
 }
 
 .health-card-section {
   min-width: 0;
-  min-height: 320px;
   display: flex;
-  flex-direction: column;
 }
+
+.health-card-section .health-card-compact { flex: 1; }
 
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   min-width: 0;
+  margin-bottom: 16px;
 }
 
 .metric-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2312,13 +2313,6 @@ html {
 .metric-box:hover {
   border-color: var(--primary-soft);
   background: var(--surface-soft);
-}
-
-.metric-box-header {
-  display: flex;
-  justify-content: flex-end;
-  width: 100%;
-  min-height: 16px;
 }
 
 .metric-data-label {
@@ -2391,6 +2385,7 @@ html {
   font-weight: 700;
   color: var(--ink);
   font-family: Manrope, sans-serif;
+  overflow-wrap: anywhere;
 }
 
 .metric-box-value.positive-text { color: var(--green); }
@@ -2428,7 +2423,7 @@ html {
 /* Two-column sections */
 .overview-sections {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -2610,10 +2605,6 @@ html {
 }
 
 /* Review section */
-.review-card {
-  grid-column: 1 / -1;
-}
-
 .review-queue {
   display: flex;
   flex-direction: column;
@@ -2677,33 +2668,12 @@ html {
 
 /* Responsive */
 @media (max-width: 1050px) {
-  .dashboard-first-row {
-    grid-template-columns: 1fr;
-  }
-  
   .overview-grid {
     grid-template-columns: 1fr;
-  }
-  
-  .overview-sections {
-    grid-template-columns: 1fr;
-  }
-  
-  .review-card {
-    grid-column: 1;
   }
 }
 
 @media (max-width: 760px) {
-  .dashboard-first-row {
-    gap: 12px;
-  }
-  
-  .metrics-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-  }
-  
   .metric-box {
     padding: 12px;
   }
@@ -2718,17 +2688,8 @@ html {
 }
 
 @media (max-width: 470px) {
-  .dashboard-first-row {
-    gap: 12px;
-    grid-template-columns: 1fr;
-  }
-  
   .overview-grid {
     gap: 12px;
-  }
-  
-  .metrics-grid {
-    grid-template-columns: 1fr;
   }
 
   .wealth-info {
@@ -2739,10 +2700,6 @@ html {
     padding: 12px;
   }
   
-  .overview-sections {
-    grid-template-columns: 1fr;
-  }
-  
   .review-status {
     display: none;
   }
@@ -2750,6 +2707,35 @@ html {
   .review-nav {
     display: none;
   }
+}
+
+@container (max-width: 900px) {
+  .metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wealth-info { grid-template-columns: 1fr; }
+}
+
+@container (max-width: 700px) {
+  .overview-sections { grid-template-columns: 1fr; }
+  .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 360px) {
+  .metrics-grid { grid-template-columns: 1fr; }
+}
+
+@container (max-width: 280px) {
+  .dashboard-overview > .page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .health-score-compact-container { flex-direction: column; }
+  .goal-item { flex-wrap: wrap; }
+  .goal-item-left, .goal-item-text, .review-item-content {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-status { display: none; }
 }
 
 /* ==================== PHASE 5: RESPONSIVE & ACCESSIBILITY ====================

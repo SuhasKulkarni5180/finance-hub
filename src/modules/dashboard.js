@@ -36,21 +36,15 @@ function renderDemoDashboard() {
   const plannedPercent = Math.round(plannedWealth / totalWealth * 100);
   const uncommittedPercent = 100 - plannedPercent;
   
-  return `${pageHeading({
+  return `<div class="dashboard-overview">${pageHeading({
     eyebrow: "Sample workspace",
     title: "Your financial overview",
     description: "A quick view of your finances using illustrative sample data.",
     action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
   })}
     
-    <div class="dashboard-first-row">
-      <div class="health-card-section">
-        ${renderCompactHealthCard(sampleHealth, { demo: true })}
-      </div>
       <div class="metrics-grid">
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-icon-wrapper">${icons.card}</div>
           <div class="metric-box-label">Net Worth</div>
           <div class="metric-box-value positive-text">₹12,50,000</div>
@@ -63,7 +57,6 @@ function renderDemoDashboard() {
         </div>
 
         <div class="metric-box">
-          <div class="metric-box-header"></div>
           <div class="metric-box-icon-wrapper">${icons.investments}</div>
           <div class="metric-box-label">Assets</div>
           <div class="metric-box-value positive-text">₹10,00,000</div>
@@ -78,8 +71,6 @@ function renderDemoDashboard() {
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.cash}</div>
             <button class="metric-toggle-btn" type="button" data-action="income-privacy" aria-label="Toggle income visibility">${icons.eye}</button>
@@ -89,16 +80,12 @@ function renderDemoDashboard() {
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-icon-wrapper">${icons.trend}</div>
           <div class="metric-box-label">Monthly Outflows</div>
           <div class="metric-box-value">₹68,000</div>
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.target}</div>
             <button class="metric-toggle-btn" type="button" data-action="health-score-privacy" aria-label="Toggle pending amount visibility">${icons.eye}</button>
@@ -107,9 +94,11 @@ function renderDemoDashboard() {
           <div class="metric-box-value">₹ ••••••</div>
         </div>
       </div>
-    </div>
     
     <div class="overview-sections">
+      <div class="health-card-section">
+        ${renderCompactHealthCard(sampleHealth, { demo: true })}
+      </div>
       <section class="card wealth-card">
         <div class="card-header">
           <h3>Planned vs Uncommitted Wealth</h3>
@@ -184,7 +173,6 @@ function renderDemoDashboard() {
           </div>
         </div>
       </section>
-    </div>
     
     <section class="card review-card">
       <div class="card-header">
@@ -211,7 +199,8 @@ function renderDemoDashboard() {
         </div>
       </div>
     </section>
-    ${renderDemoGuide()}`;
+    </div>
+    ${renderDemoGuide()}</div>`;
 }
 
 export function renderWealthAllocation(allocation) {
@@ -305,21 +294,15 @@ function renderPrivateDashboard(data) {
     </div>`;
   }).join("");
 
-  return `${pageHeading({
+  return `<div class="dashboard-overview">${pageHeading({
     eyebrow: "Private workspace",
     title: "Your financial overview",
     description: "Key balances, goals, and this month's cash flow.",
     action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
   })}
     
-    <div class="dashboard-first-row">
-      <div class="health-card-section">
-        ${renderCompactHealthCard(calculateFinancialHealth(data))}
-      </div>
       <div class="metrics-grid">
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-icon-wrapper">${icons.card}</div>
           <div class="metric-box-label">Net Worth</div>
           <div class="metric-box-value ${netWorth.netWorth < 0 ? "negative-text" : "positive-text"}">${netWorth.netWorth < 0 ? `−${preciseMoney(-netWorth.netWorth)}` : preciseMoney(netWorth.netWorth)}</div>
@@ -332,7 +315,6 @@ function renderPrivateDashboard(data) {
         </div>
 
         <div class="metric-box">
-          <div class="metric-box-header"></div>
           <div class="metric-box-icon-wrapper">${icons.investments}</div>
           <div class="metric-box-label">Assets</div>
           <div class="metric-box-value positive-text">${preciseMoney(assets)}</div>
@@ -347,8 +329,6 @@ function renderPrivateDashboard(data) {
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.cash}</div>
             <button class="metric-toggle-btn" type="button" data-action="income-privacy" aria-label="Toggle income visibility">${icons.eye}</button>
@@ -358,16 +338,12 @@ function renderPrivateDashboard(data) {
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-icon-wrapper">${icons.trend}</div>
           <div class="metric-box-label">Monthly Outflows</div>
           <div class="metric-box-value">${currentCashflow ? money(currentCashflow.expenses) : "—"}</div>
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-header">
-          </div>
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.target}</div>
             <button class="metric-toggle-btn" type="button" data-action="health-score-privacy" aria-label="Toggle pending amount visibility">${icons.eye}</button>
@@ -376,9 +352,11 @@ function renderPrivateDashboard(data) {
           <div class="metric-box-value">₹ ••••••</div>
         </div>
       </div>
-    </div>
     
     <div class="overview-sections">
+      <div class="health-card-section">
+        ${renderCompactHealthCard(calculateFinancialHealth(data))}
+      </div>
       <section class="card wealth-card">
         <div class="card-header">
           <h3>Planned vs Uncommitted Wealth</h3>
@@ -425,7 +403,6 @@ function renderPrivateDashboard(data) {
           ${goalRows || '<p class="overview-empty">Add a goal to see it here.</p>'}
         </div>
       </section>
-    </div>
     
     <section class="card review-card">
       <div class="card-header">
@@ -451,7 +428,8 @@ function renderPrivateDashboard(data) {
           <button class="review-nav">${icons.arrow}</button>
         </div>
       </div>
-    </section>`;
+    </section>
+    </div></div>`;
 }
 
 export function renderDashboard({ demo, data }) {

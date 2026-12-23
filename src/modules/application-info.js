@@ -1,0 +1,136 @@
+import { pageHeading, escapeHtml } from "../components/finance-ui.js";
+import { incomePrivacyButton } from "../lib/income-privacy.js";
+import packageInfo from "../../package.json" with { type: "json" };
+
+export function renderGlobalDisclaimer() {
+  return `<footer class="app-disclaimer">
+    <strong>Finance Hub</strong><span>Developed by Suhas Kulkarni.</span>
+    <span>This application is intended for personal and invite-only use by a restricted group of trusted users.</span>
+    <span>Unauthorized access, sharing, or distribution is prohibited.</span>
+    <span>All financial data remains private to the authenticated user.</span>
+    <span>Version: ${escapeHtml(packageInfo.version)}</span>
+  </footer>`;
+}
+
+export function renderPrivacyNotice() {
+  return `<section class="card info-card" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">Privacy and security guidelines</h2>
+    <p>Your bank statements, investments, goals, insurance policies and portfolio information are accessible only to your authenticated account and are protected using application security controls and user-level access restrictions.</p>
+    <p>Keep your password private, sign out on shared devices, and check documents before importing. Income masking is a screen-privacy feature, not a separate security boundary.</p>
+    <p>Your privacy matters. Account-level protections are in place, and authorized administrators and hosting providers may have access when managing the service.</p>
+  </section>`;
+}
+
+export function renderAbout() {
+  return `${pageHeading({ eyebrow: "About", title: "About Finance Hub", description: "A personal wealth management platform." })}
+    <section class="card info-card">
+      <h2>Finance Hub</h2>
+      <dl class="about-details">
+        <div><dt>Developer</dt><dd>Suhas Kulkarni</dd></div>
+        <div><dt>Purpose</dt><dd>Personal Wealth Management Platform</dd></div>
+        <div><dt>Access Model</dt><dd>Invite Only</dd></div>
+        <div><dt>Privacy</dt><dd>Each user can access only their own data.</dd></div>
+        <div><dt>Version</dt><dd>${escapeHtml(packageInfo.version)}</dd></div>
+      </dl>
+      <h3>Features</h3>
+      <ul><li>Expense Tracking</li><li>Investments</li><li>Goals</li><li>Protection</li><li>Liabilities</li><li>Portfolio Tracking</li></ul>
+    </section>
+    ${renderPrivacyNotice()}`;
+}
+
+export function renderInstallGuide() {
+  return `${pageHeading({ eyebrow: "Add to Home Screen", title: "Install App", description: "Add Finance Hub to your device for quick access." })}
+    <div class="install-guides">
+      <section class="card info-card"><h2>Install on iPhone</h2><ol>
+        <li>Open Finance Hub in Safari.</li>
+        <li>Tap the Share button.</li>
+        <li>Scroll down.</li>
+        <li>Select Add to Home Screen.</li>
+        <li>Tap Add.</li>
+        <li>Finance Hub will appear as an app icon on your Home Screen.</li>
+      </ol></section>
+      <section class="card info-card"><h2>Install on Android</h2><ol>
+        <li>Open Finance Hub in Chrome.</li>
+        <li>Tap the browser menu (three dots).</li>
+        <li>Select Install App or Add to Home Screen.</li>
+        <li>Confirm installation.</li>
+        <li>Finance Hub will appear as an app icon on your Home Screen.</li>
+      </ol></section>
+    </div>`;
+}
+
+export function renderFinancialHealthGuide(score = "") {
+  return `${pageHeading({ eyebrow: "How it works", title: "Financial Health Score", description: "Understand how your score is calculated from your recorded financial data." })}
+    ${score}
+    <section class="card info-card">
+      <h2>Overall score: 100 points</h2>
+      <p>The total is the sum of emergency fund (30), insurance protection (20), debt management (25), and investment discipline (25). When a component cannot be calculated, it contributes 0 and its message explains what is missing. The score is based on available data, not financial advice.</p>
+      <p>Each component uses the same colours as the overall score, based on the percentage of its maximum points: below 10% dark red, 10% to below 30% red, 30% to below 50% yellow, 50% to below 70% light green, and 70% or more dark green.</p>
+    </section>
+    <section class="card info-card">
+      <h2>Emergency fund: 30 points</h2>
+      <p>Months covered = funds allocated to active emergency goals ÷ average monthly recorded income. Funds linked to EPF and NPS are excluded. The average uses up to the latest three months with recorded income, including the current month through today. Quick Add salary is counted in its selected budget month. At least one month of income is needed when funds are present.</p>
+      <ul><li>Less than 1 month: 0 points</li><li>1 to less than 3 months: 10 points</li><li>3 through 6 months: 20 points</li><li>More than 6 months: 30 points</li></ul>
+      <p>No emergency funds earns 0 points. Missing or invalid linked asset values prevent calculation.</p>
+    </section>
+    <section class="card info-card">
+      <h2>Insurance protection: 20 points</h2>
+      <p>Points depend on policy types recorded in Protection, not coverage amounts. Multiple policies in one group do not earn extra points.</p>
+      <ul><li>Health: 8 points for personal, corporate, family floater, or senior citizen health insurance.</li><li>Term: 8 points for personal or corporate term insurance.</li><li>Life: 2 points for personal or corporate life, endowment, money-back, whole life, ULIP, or annuity insurance.</li><li>Vehicle: 2 points for car, bike, or other motor insurance combined.</li></ul>
+    </section>
+    <section class="card info-card">
+      <h2>Debt management: 25 points</h2>
+      <p>For each liability with a positive EMI amount, the app adds this month's linked EMI transactions through today and compares them with its recorded EMI amount. Missing or partial payments are listed by liability. This check includes payments not yet due and does not establish whether an EMI is overdue.</p>
+      <ul><li>All expected EMIs recorded in full, or no expected EMIs: 25 points</li><li>One incomplete EMI and at least one fully recorded: 10 points</li><li>Two or more incomplete EMIs, or none fully recorded: 0 points</li></ul>
+      <p>Income is not used in this score. If transactions or EMI classifications are unavailable, the score cannot be calculated.</p>
+    </section>
+    <section class="card info-card">
+      <h2>Investment discipline: 25 points</h2>
+      <p>For investments linked to active non-emergency goals, the app checks whether each investment with an under-target goal has a linked investment debit in this month's transactions through today. Savings accounts, RDs, FDs, mutual funds and stocks are considered; retirement accounts are excluded.</p>
+      <ul><li>All required contributions present: 25 points</li><li>One missing: 18 points</li><li>Two or more missing: 0 points</li></ul>
+      <p>No investments or no eligible goal assignments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values or unavailable transaction links prevent calculation.</p>
+    </section>`;
+}
+
+export function renderSettings({ demo }) {
+  return `${pageHeading({ eyebrow: "Your workspace", title: "Settings", description: "Manage privacy, documents and access to your workspace." })}
+    <div class="settings-grid">
+      <section class="card info-card"><h2>Privacy</h2>
+        <p>Income visibility is a screen-privacy feature, not a separate security boundary. ${demo ? "Income privacy is available in your private workspace." : incomePrivacyButton()}</p>
+        <p>Statement category memory is stored in this browser as merchant fingerprints. Hashing is not encryption.</p>
+        <button class="secondary-button" type="button" data-action="clear-category-memory">Clear saved categories</button>
+      </section>
+      <section class="card info-card"><h2>Appearance</h2>
+        <p>Switch between the light and dark appearance for this browser.</p>
+        <button class="secondary-button theme-toggle" type="button" data-action="theme" aria-label="Toggle dark mode"></button>
+      </section>
+      <section class="card info-card"><h2>Statements and accounts</h2>
+        <p>Bank statements and EPF passbooks are processed in your browser and aren't stored as files.</p>
+        <div class="settings-actions"><button class="secondary-button" type="button" data-page="expenses">Bank statements</button>
+          <button class="secondary-button" type="button" data-page="retirement">EPF passbooks</button>
+          <button class="secondary-button" type="button" data-page="investments">Investment accounts</button></div>
+      </section>
+      <section class="card info-card"><h2>Account and application</h2>
+        <p>Manage your session from the workspace menu. Password recovery is available on the sign-in screen.</p>
+        <div class="settings-actions"><button class="secondary-button" type="button" data-page="about">About and privacy</button>
+          <button class="secondary-button" type="button" data-page="install">Install App</button></div>
+      </section>
+    </div>`;
+}
+
+export function renderOnboarding(showPrivacy = false) {
+  return `<section class="card onboarding-card" aria-labelledby="onboarding-title">
+    <p class="eyebrow">Private workspace</p>
+    <h1 id="onboarding-title">Welcome to Finance Hub</h1>
+    <p>Developed by Suhas Kulkarni</p>
+    <p>This is a private invite-only financial management platform.</p>
+    <p>Your financial information is visible only to you.</p>
+    <p>Please review the privacy and security guidelines before proceeding.</p>
+    ${showPrivacy ? renderPrivacyNotice() : ""}
+    <p class="finance-dialog-error" role="alert" id="onboarding-error" hidden></p>
+    <div class="onboarding-actions">
+      <button class="primary-button" type="button" data-action="complete-onboarding">Continue</button>
+      <button class="secondary-button" type="button" data-action="onboarding-privacy">${showPrivacy ? "Hide Privacy Policy" : "View Privacy Policy"}</button>
+    </div>
+  </section>`;
+}

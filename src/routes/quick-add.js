@@ -1,0 +1,200 @@
+import { getAuthenticatedUserId, getQuickAddContext, showToast } from "../app.js";
+import { escapeHtml } from "../components/finance-ui.js";
+import { localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
+import { isIncomeVisible } from "../lib/income-privacy.js";
+import { changeQuickStatementLink, deleteQuickTransaction, saveQuickTransaction } from "../services/transactions.js";
+import { saveDemoQuickTransaction } from "../modules/demo-actions.js";
+import { isGoalAchieved } from "../models/goals.js";
+
+function options(items) {
+  return items.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
+}
+
+function openQuickAdd() {
+  const { demo, goals, available } = getQuickAddContext();
+  if (!demo && !getAuthenticatedUserId()) return showToast("Sign in to save a quick transaction.");
+  if (!demo && !available) return showToast("Quick Add requires the latest database migration.");
+  const dialog = document.querySelector("#quick-add-dialog");
+  if (!dialog) return;
+  const goalOptions = goals.filter((goal) => goal.status === "active")
+    .map((goal) => `<option value="${escapeHtml(goal.id)}"${isGoalAchieved(goal) ? ' class="goal-muted-label"' : ""}>${escapeHtml(goal.name)}${isGoalAchieved(goal) ? " · Achieved" : ""}</option>`).join("");
+  dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
+    <div class="finance-dialog-header"><h2>Quick Add Transaction</h2></div>
+    <p class="statement-upload-note">${demo ? "Sample data only. This entry stays in the action lab and is discarded when you exit or reload. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
+    <div class="finance-form-grid">
+      <label class="form-field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required autofocus></label>
+      <label class="form-field"><span>Transaction date</span><input name="transaction_date" type="date" value="${localDate()}" required></label>
+    </div>
+    <button class="secondary-button" type="button" data-quick-next>Next</button>
+    <div data-quick-details hidden>
+      <div class="finance-form-grid">
+        <label class="form-field"><span>Transaction type</span><select name="transaction_type" required><option value="">Choose type</option>${options([["expense","Expense"],["investment","Investment"],["protection","Protection"],["liability","Liability"],["income","Income"]])}</select></label>
+        <label class="form-field"><span>Category</span><select name="category" required><option value="">Choose category</option></select></label>
+        <label class="form-field" data-quick-subcategory hidden><span>Subcategory (optional)</span><select name="subcategory"><option value="">None</option></select></label>
+        <label class="form-field" data-quick-goal hidden><span>Goal (optional)</span><select name="goal_id"><option value="">No goal</option>${goalOptions}</select></label>
+        <label class="form-field" data-quick-salary hidden><span>Allocate salary to</span><select name="salary_allocation"><option value="next">Next Month</option><option value="current">Current Month</option><option value="custom">Custom Month</option></select></label>
+        <label class="form-field" data-quick-custom-month hidden><span>Budget month</span><input type="month" name="custom_month"></label>
+        <label class="form-field"><span>Notes</span><input name="note" maxlength="500" required></label>
+      </div>
+    </div>
+    <p class="statement-upload-error" role="alert" hidden></p>
+    <div class="finance-dialog-actions"><button class="primary-button" type="submit" disabled>Save Transaction</button><button class="secondary-button" type="button" data-quick-cancel>Cancel Entry</button></div>
+  </form>`;
+  dialog.showModal();
+  dialog.querySelector('[name="amount"]').focus();
+}
+
+function updateFields(form, resetCategory = false) {
+  const type = form.elements.transaction_type.value;
+  const category = form.elements.category;
+  if (resetCategory) category.innerHTML = `<option value="">Choose category</option>${options(quickCategories[type] || [])}`;
+  const subs = quickSubcategories[`${type}:${category.value}`] || [];
+  const sub = form.elements.subcategory;
+  sub.innerHTML = `<option value="">None</option>${options(subs)}`;
+  form.querySelector("[data-quick-subcategory]").hidden = !subs.length;
+  form.querySelector("[data-quick-goal]").hidden = type !== "investment";
+  if (type !== "investment") form.elements.goal_id.value = "";
+  const salary = type === "income" && category.value === "salary";
+  form.querySelector("[data-quick-salary]").hidden = !salary;
+  form.querySelector("[data-quick-custom-month]").hidden = !salary || form.elements.salary_allocation.value !== "custom";
+}
+
+export function initializeQuickAddRoutes() {
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-quick-add]")) return openQuickAdd();
+    const matchButton = event.target.closest("[data-quick-match], [data-quick-unlink]");
+    if (matchButton) {
+      if (matchButton.closest("[data-income-transaction]") && !isIncomeVisible()) {
+        matchButton.closest("[data-income-transaction]").querySelector('[data-action="income-privacy"]')?.click();
+        return;
+      }
+      const unlink = matchButton.hasAttribute("data-quick-unlink");
+      const message = unlink
+        ? "Unlink these entries? Both will count separately until matched again."
+        : "Are these the same payment? The statement will count once; your Quick Add note and goal will be retained.";
+      if (!window.confirm(message)) return;
+      const owner = getAuthenticatedUserId();
+      const errorElement = matchButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
+      if (errorElement) {
+        errorElement.textContent = "";
+        errorElement.hidden = true;
+      }
+      matchButton.disabled = true;
+      changeQuickStatementLink(unlink ? "unlink" : "link",
+        unlink ? matchButton.dataset.quickUnlink : matchButton.dataset.quickMatch,
+        matchButton.dataset.statementId, owner).then(() => {
+        if (getAuthenticatedUserId() === owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast(unlink ? "Transactions unlinked." : "Match confirmed.");
+        }
+      }).catch((error) => {
+        console.error("Could not update Quick Add match:", error);
+        if (errorElement) {
+          errorElement.textContent = error.message || "Could not update the match.";
+          errorElement.hidden = false;
+        }
+        showToast(error.message || "Could not update the match.");
+      }).finally(() => { matchButton.disabled = false; });
+      return;
+    }
+    const deleteButton = event.target.closest("[data-quick-delete]");
+    if (deleteButton) {
+      if (deleteButton.closest("[data-income-transaction]") && !isIncomeVisible()) {
+        deleteButton.closest("[data-income-transaction]").querySelector('[data-action="income-privacy"]')?.click();
+        return;
+      }
+      const message = deleteButton.dataset.quickLinked === "true"
+        ? "Delete this linked Quick Add entry? Its note, goal and salary budget month will be lost; the statement transaction will remain."
+        : deleteButton.hasAttribute("data-quick-suggestion-delete")
+          ? "Delete this Quick Add transaction and all its match suggestions? The statement transaction will remain. This cannot be undone."
+          : "Delete this quick transaction? This cannot be undone.";
+      if (!window.confirm(message)) return;
+      const owner = getAuthenticatedUserId();
+      const errorElement = deleteButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
+      if (errorElement) {
+        errorElement.textContent = "";
+        errorElement.hidden = true;
+      }
+      deleteButton.disabled = true;
+      deleteQuickTransaction(deleteButton.dataset.quickDelete, owner).then(() => {
+        if (getAuthenticatedUserId() === owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Quick transaction deleted.");
+        }
+      }).catch((error) => {
+        console.error("Could not delete quick transaction:", error);
+        if (errorElement) {
+          errorElement.textContent = error.message || "Could not delete the quick transaction.";
+          errorElement.hidden = false;
+        }
+        showToast(error.message || "Could not delete the quick transaction.");
+      }).finally(() => { deleteButton.disabled = false; });
+      return;
+    }
+    const form = event.target.closest("#quick-add-form");
+    if (!form) return;
+    if (event.target.closest("[data-quick-cancel]")) {
+      form.closest("dialog").close();
+    } else if (event.target.closest("[data-quick-next]")) {
+      if (!form.elements.amount.reportValidity() || !form.elements.transaction_date.reportValidity()) return;
+      form.querySelector("[data-quick-details]").hidden = false;
+      form.querySelector('[type="submit"]').disabled = false;
+      form.querySelector("[data-quick-next]").hidden = true;
+      form.elements.transaction_type.focus();
+    }
+  });
+  document.addEventListener("change", (event) => {
+    const form = event.target.closest("#quick-add-form");
+    if (!form) return;
+    if (event.target.name === "transaction_type") updateFields(form, true);
+    if (["category", "salary_allocation"].includes(event.target.name)) updateFields(form);
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("#quick-add-form");
+    if (!form) return;
+    event.preventDefault();
+    const owner = getAuthenticatedUserId();
+    const demo = getQuickAddContext().demo;
+    const errorElement = form.querySelector('[role="alert"]');
+    const save = form.querySelector('[type="submit"]');
+    const cancel = form.querySelector("[data-quick-cancel]");
+    const fields = form.elements;
+    save.disabled = true;
+    cancel.disabled = true;
+    form.dataset.saving = "true";
+    errorElement.hidden = true;
+    try {
+      const salary = fields.transaction_type.value === "income" && fields.category.value === "salary";
+      const budgetMonth = !salary ? "" : fields.salary_allocation.value === "current" ? fields.transaction_date.value.slice(0, 7)
+        : fields.salary_allocation.value === "custom" ? fields.custom_month.value : nextBudgetMonth(fields.transaction_date.value);
+      const input = {
+        amount: fields.amount.value, transaction_date: fields.transaction_date.value,
+        transaction_type: fields.transaction_type.value, category: fields.category.value,
+        subcategory: fields.subcategory.value, goal_id: fields.goal_id.value,
+        note: fields.note.value, budget_month: budgetMonth
+      };
+      if (demo) saveDemoQuickTransaction(input);
+      else await saveQuickTransaction(input, owner);
+      form.closest("dialog").close();
+      if (demo && getQuickAddContext().demo) {
+        document.dispatchEvent(new CustomEvent("financehub:demo-refresh"));
+        showToast("Sample transaction saved in the action lab.");
+      } else if (!demo && getAuthenticatedUserId() === owner) {
+        document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        showToast("Transaction saved.");
+      }
+    } catch (error) {
+      errorElement.textContent = error.message || "Could not save the transaction.";
+      errorElement.hidden = false;
+    } finally {
+      save.disabled = false;
+      cancel.disabled = false;
+      delete form.dataset.saving;
+    }
+  });
+  document.addEventListener("cancel", (event) => {
+    if (event.target.id === "quick-add-dialog" && event.target.querySelector("#quick-add-form")?.dataset.saving === "true") {
+      event.preventDefault();
+    }
+  }, true);
+}

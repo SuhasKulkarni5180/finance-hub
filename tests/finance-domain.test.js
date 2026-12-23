@@ -1,0 +1,1285 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  annualPremiumCommitment,
+  buildProtectionPolicyRecord,
+  buildMonthlyCashflow,
+  calculateSalaryReserve,
+  calculateNetWorth,
+  expenseCategories,
+  incomeCategories,
+  insuranceTypes,
+  insuranceTypeCoverageCategory,
+  isProtectionCategory,
+  getNetWorthTrend,
+  summarizeProtectionPolicies,
+  summarizeTransactions
+} from "../src/models/finance.js";
+import { cacheInvestmentAssets, renderInvestmentAssetDialog, renderInvestments } from "../src/modules/investments.js";
+import { renderDashboard } from "../src/modules/dashboard.js";
+import { renderWealth } from "../src/modules/wealth.js";
+import { renderGoals } from "../src/modules/goals.js";
+import { renderLiabilities, renderLiabilityDialog } from "../src/modules/liabilities.js";
+import { renderProtection, renderProtectionPolicyDialog } from "../src/modules/protection.js";
+import { renderRetirement } from "../src/modules/retirement.js";
+import {
+  getTransactionClassification,
+  renderStatementImportResult,
+  renderStatementPreview,
+  renderTransactions,
+  setTransactionsAccount,
+  setTransactionsMonth
+} from "../src/modules/transactions.js";
+import {
+  applyRememberedStatementCategories,
+  clearRememberedStatementCategories,
+  rememberStatementClassification
+} from "../src/lib/statement-category-memory.js";
+import { lockIncome } from "../src/lib/income-privacy.js";
+import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
+import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
+
+test("wealth overview uses existing net worth and shared allocation calculations", () => {
+  const data = {
+    accounts: [{ id: "bank", balance_type: "asset", account_type: "savings_account", balance: 1000 }],
+    holdings: [{ id: "fund", quantity: 2, current_price: 100 }],
+    retirementAccounts: [{ id: "epf", balance: 300 }],
+    liabilities: [{ outstanding_principal: 100 }],
+    goals: [{ wealth_type: "planned", linked_assets: [{ financial_account_id: "bank", allocation_percent: 50 }] }]
+  };
+  const html = renderWealth({ demo: false, data });
+  assert.match(html, /Total assets<\/span><strong>₹1,500<\/strong>/);
+  assert.match(html, /Net worth<\/span><strong>₹1,400<\/strong>/);
+  assert.match(html, /Planned Wealth: <strong>₹500/);
+  assert.match(html, /Uncommitted Wealth: <strong>₹1,000/);
+  for (const page of ["investments", "retirement", "liabilities"]) assert.match(html, new RegExp(`data-page="${page}"`));
+});
+
+test("monthly expense cards break down recorded loan, investment and protection payments without double counting", () => {
+  setTransactionsMonth("2026-12");
+  setTransactionsAccount(null);
+  const debit = (id, amount, fields = {}) => ({
+    id, amount, transaction_date: "2026-12-10", direction: "debit", description: id, account_label: "Bank", ...fields
+  });
+  const data = {
+    liabilities: [{ id: "loan", name: "<Home loan>" }, { id: "unpaid", name: "Car loan" }],
+    accounts: [{ id: "rd", name: "Home RD", balance_type: "asset", account_type: "rd" }],
+    holdings: [{ id: "mf", name: "Fund", holding_type: "mutual_fund" }],
+    retirementAccounts: [{ id: "epf", name: "Work EPF", account_type: "epf" }],
+    transactions: [
+      debit("bill", 999, { category: "ignore", transaction_classification: "irrelevant" }),
+      debit("emi", 100.25, { liability_id: "loan", split_parent_id: "bill" }),
+      debit("emi2", 50, { liability_id: "loan" }),
+      debit("quick-matched", 100.25, { source: "quick", transaction_type: "liability", quick_category: "home_loan", statement_transaction_id: "emi" }),
+      debit("quick-loan", 45, { source: "quick", transaction_type: "liability", quick_category: "mobile_emi" }),
+      debit("missing-loan", 10, { liability_id: "removed" }),
+      debit("deposit", 300, { investment_account_id: "rd" }),
+      debit("fund", 200, { investment_holding_id: "mf" }),
+      debit("retirement", 100, { investment_retirement_account_id: "epf" }),
+      debit("quick-investment", 50, { source: "quick", transaction_type: "investment", quick_category: "sip" }),
+      debit("missing-investment", 25, { investment_account_id: "missing" }),
+      debit("health", 80, { protection_category: "health_insurance" }),
+      debit("quick-health", 20, { source: "quick", transaction_type: "protection", quick_category: "health_insurance", protection_category: "health_insurance" }),
+      debit("quick-vehicle", 30, { source: "quick", transaction_type: "protection", quick_category: "vehicle_insurance", protection_category: "vehicle_insurance" }),
+      debit("ignored", 700, { liability_id: "loan", category: "ignore" }),
+      debit("old", 900, { liability_id: "loan", transaction_date: "2026-11-10" })
+    ]
+  };
+  const card = (html, name) => html.match(new RegExp(`<article class="card metric-card"><span>${name}<\\/span>[\\s\\S]*?<\\/article>`))[0];
+  const html = renderTransactions({ data });
+  const loans = card(html, "Loan payments");
+  assert.match(loans, /Loan payments<\/span><strong>₹205<\/strong>/);
+  assert.match(loans, /&lt;Home loan&gt;<\/span><b>₹150\.25<\/b>/);
+  assert.match(loans, /Car loan<\/span><b>₹0<\/b>/);
+  assert.match(loans, /Mobile EMI · Quick Add<\/span><b>₹45<\/b>/);
+  assert.match(loans, /Loan unavailable<\/span><b>₹10<\/b>/);
+  const investments = card(html, "Investment contributions");
+  assert.match(investments, /Investment contributions<\/span><strong>₹675<\/strong>/);
+  assert.match(investments, /HOME RD · Recurring Deposit \(RD\)<\/span><b>₹300<\/b>/);
+  assert.match(investments, /FUND · Mutual Fund<\/span><b>₹200<\/b>/);
+  assert.match(investments, /WORK EPF · EPF<\/span><b>₹100<\/b>/);
+  assert.match(investments, /SIP · Quick Add<\/span><b>₹50<\/b>/);
+  assert.match(investments, /Investment unavailable<\/span><b>₹25<\/b>/);
+  const protections = card(html, "Protection premiums");
+  assert.match(protections, /Protection premiums<\/span><strong>₹130<\/strong>/);
+  assert.match(protections, /By protection type, not individual policy/);
+  assert.match(protections, /Health Insurance<\/span><b>₹100<\/b>/);
+  assert.match(protections, /Vehicle Insurance<\/span><b>₹30<\/b>/);
+  setTransactionsMonth("2026-11");
+  const previous = renderTransactions({ data });
+  assert.match(card(previous, "Loan payments"), /&lt;Home loan&gt;<\/span><b>₹900<\/b>/);
+  assert.doesNotMatch(card(previous, "Investment contributions"), /HOME RD/);
+  assert.match(card(previous, "Protection premiums"), /No premiums recorded/);
+  setTransactionsMonth("all");
+  assert.match(card(renderTransactions({ data }), "Loan payments"), /&lt;Home loan&gt;<\/span><b>₹1,050\.25<\/b>/);
+});
+
+test("demo overview offers a captioned walkthrough and sample feature links only in demo mode", async () => {
+  const demo = renderDashboard({ demo: true });
+  const privatePage = renderDashboard({ demo: false, data: {} });
+  assert.match(demo, /narrated walkthrough with captions/);
+  assert.match(demo, /<video\b[^>]*controls/);
+  assert.match(demo, /src="demo\/finance-hub-tour\.webm\?v=2"/);
+  assert.match(demo, /kind="captions"[^>]*src="demo\/finance-hub-captions\.vtt\?v=2"/);
+  assert.match(demo, /Read the video transcript/);
+  for (const page of ["expenses", "liabilities", "investments", "goals", "protection", "retirement", "insights", "health-guide"]) {
+    assert.match(demo, new RegExp(`class="link-button" type="button" data-page="${page}"`));
+  }
+  assert.doesNotMatch(privatePage, /demo-guide-title|finance-hub-tour\.webm/);
+  const video = await readFile(new URL("../public/demo/finance-hub-tour.webm", import.meta.url));
+  const captions = await readFile(new URL("../public/demo/finance-hub-captions.vtt", import.meta.url), "utf8");
+  assert.equal(video.subarray(0, 4).toString("hex"), "1a45dfa3");
+  assert.equal((captions.match(/ --> /g) || []).length, 9);
+});
+
+test("demo retirement shows an illustrative EPF account without upload or edit controls", () => {
+  const demo = renderRetirement({ demo: true });
+  assert.match(demo, /Sample EPF account/);
+  assert.match(demo, /₹12,40,000/);
+  assert.match(demo, /No EPFO account is connected/);
+  assert.doesNotMatch(demo, /<form\b|type="file"|data-action="edit-investment-asset"/);
+});
+
+test("demo investments illustrate RD and FD allocations to sample goals", () => {
+  const demo = renderInvestments({ demo: true });
+  const goals = renderGoals({ demo: true });
+  assert.match(demo, /SBI Recurring Deposit[\s\S]*Child education/);
+  assert.match(demo, /HDFC Fixed Deposit[\s\S]*Home purchase/);
+  assert.match(goals, /SBI RECURRING DEPOSIT/);
+  assert.match(goals, /HDFC FIXED DEPOSIT/);
+  assert.match(demo, /data-page="goals"/);
+  assert.doesNotMatch(demo, /data-action="edit-investment-asset"/);
+});
+
+test("salary reserve warns at 80% and turns red at 90% of credited salary", () => {
+  const salary = { id: "q", source: "quick", transaction_date: "2026-11-30", budget_month: "2026-12-01",
+    direction: "credit", transaction_type: "income", transaction_classification: "income", quick_category: "salary", amount: 1000 };
+  const payment = { transaction_date: "2026-12-10", direction: "debit", amount: 0, category: "fuel" };
+  for (const [amount, status, remaining] of [[799.99, "safe", 100.01], [800, "warning", 100],
+    [899.99, "warning", 0.01], [900, "danger", 0], [1000, "danger", 0]]) {
+    const result = calculateSalaryReserve([salary, { ...payment, amount }], "2026-12", "2026-12-13");
+    assert.equal(result.status, status);
+    assert.equal(result.reserve, 100);
+    assert.ok(Math.abs(result.remaining - remaining) < 0.00001);
+  }
+  assert.equal(calculateSalaryReserve([salary], "2026-11", "2026-12-13"), null);
+  assert.equal(calculateSalaryReserve([{ ...salary, amount: 0.10 }, { ...payment, amount: 0.09 }],
+    "2026-12", "2026-12-13").status, "danger");
+});
+
+test("salary reserve includes recorded outflow once and excludes bonus, ignored entries and future salary", () => {
+  const quick = { id: "q", source: "quick", statement_transaction_id: "s", transaction_date: "2026-11-30",
+    budget_month: "2026-12-01", direction: "credit", transaction_type: "income",
+    transaction_classification: "income", quick_category: "salary", amount: 1000 };
+  const bank = { id: "s", transaction_date: "2026-11-30", direction: "credit", amount: 1000,
+    transaction_classification: "income", income_category: "other_income" };
+  const [statement] = applyLinkedSalaryBudget([bank], [quick]);
+  const rows = [quick, statement,
+    { transaction_date: "2026-12-01", direction: "credit", income_category: "bonus", amount: 10000 },
+    { transaction_date: "2026-12-01", direction: "debit", amount: 300, category: "fuel" },
+    { transaction_date: "2026-12-02", direction: "debit", amount: 200, liability_id: "loan" },
+    { transaction_date: "2026-12-03", direction: "debit", amount: 200, investment_account_id: "asset" },
+    { transaction_date: "2026-12-04", direction: "debit", amount: 100, protection_category: "health_insurance" },
+    { transaction_date: "2026-12-05", direction: "debit", amount: 999, category: "ignore" }];
+  assert.deepEqual(calculateSalaryReserve(rows, "2026-12", "2026-12-13"),
+    { reserve: 100, remaining: 100, spent: 800, status: "warning" });
+  assert.equal(calculateSalaryReserve([...rows, { transaction_date: "2026-12-14", direction: "debit", amount: 100, category: "fuel" }],
+    "2026-12", "2026-12-13").status, "danger");
+  assert.equal(calculateSalaryReserve(rows.slice(2), "2026-12", "2026-12-13"), null);
+  assert.equal(calculateSalaryReserve([{ ...quick, statement_transaction_id: null, transaction_date: "2026-12-14" }],
+    "2026-12", "2026-12-13"), null);
+});
+
+test("investment and goal displays preserve original names in records and edit fields", () => {
+  const data = {
+    accounts: [{ id: "a1", name: "Ppf Account", account_type: "rd", balance_type: "asset", balance: 100 }],
+    holdings: [], retirementAccounts: [], liabilities: [], cashflow: [], protectionPolicies: [],
+    goalAssetValues: [{ id: "ga1", financial_account_id: "a1" }],
+    goals: [{ id: "g1", name: "child's EDUCATION", status: "active", target_amount: 1000, current_amount: 100,
+      linked_assets: [{ id: "ga1", asset_name: "Ppf Account", asset_type: "rd", allocation_percent: 100, contribution_value: 100 }] }]
+  };
+  const assets = cacheInvestmentAssets(data);
+  const investmentPage = renderInvestments({ demo: false, data });
+  assert.match(investmentPage, /PPF ACCOUNT/);
+  assert.match(investmentPage, /Child&#39;s Education/);
+  const goalsPage = renderGoals({ demo: false, data });
+  assert.match(goalsPage, /Child&#39;s Education/);
+  assert.match(goalsPage, /PPF ACCOUNT/);
+  assert.match(renderDashboard({ demo: false, data }), /Child&#39;s Education/);
+  const edit = renderInvestmentAssetDialog(data, assets[0], "rd");
+  assert.match(edit, /value="Ppf Account"/);
+  assert.match(edit, /Child&#39;s Education/);
+  assert.equal(data.accounts[0].name, "Ppf Account");
+  assert.equal(data.goals[0].name, "child's EDUCATION");
+  assert.equal(formatGoalName("child's EDUCATION"), "Child's Education");
+  assert.equal(normalizeName("  DREAM house "), normalizeName("dream HOUSE"));
+});
+
+test("duplicate import report identifies skipped rows while protecting income", () => {
+  lockIncome();
+  const html = renderStatementImportResult({
+    scanned: 3, inserted: 1, duplicates: 2,
+    duplicateTransactions: [
+      { transaction_date: "2026-12-03", description: "<Synthetic debit>", direction: "debit", amount: 42 },
+      { transaction_date: "2026-12-04", description: "Synthetic confidential credit", direction: "credit", amount: 654321 }
+    ]
+  });
+  assert.match(html, /Scanned 3; added 1; skipped 2 duplicates/);
+  assert.match(html, /2026-12-03/);
+  assert.match(html, /&lt;Synthetic debit&gt;/);
+  assert.doesNotMatch(html, /Synthetic confidential credit|2026-12-04|6,54,321/);
+  assert.match(html, /data-income-value/);
+});
+
+test("expense taxonomy contains only the requested categories, including Ignore", () => {
+  assert.deepEqual(expenseCategories.map(({ label }) => label), [
+    "Rent",
+    "Groceries",
+    "Personal Expenses",
+    "Fuel",
+    "Car Maintenance and Services",
+    "Entertainment",
+    "Eating Out",
+    "Trips",
+    "Ignore"
+  ]);
+});
+
+test("income taxonomy includes the requested bank-statement sources", () => {
+  assert.deepEqual(incomeCategories.map(({ label }) => label), [
+    "Salary",
+    "Bonus",
+    "Interest (Savings Account)",
+    "FD Interest",
+    "RD Interest",
+    "Dividends",
+    "Mutual Fund Payouts",
+    "Business Income",
+    "Rental Income",
+    "Gift Received",
+    "Family Transfer",
+    "Refund Received",
+    "EPF Withdrawal",
+    "Tax Refund"
+  ]);
+});
+
+test("linked mutual-fund contributions appear by holding name and stay out of expenses", () => {
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      holdings: [{ id: "mf-1", name: "Parag Parikh Flexi Cap", holding_type: "mutual_fund" }],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [{
+        id: "txn-mf",
+        transaction_date: "2026-12-01",
+        description: "Monthly SIP",
+        account_label: "HDFC",
+        direction: "debit",
+        amount: 5000,
+        category: null,
+        investment_holding_id: "mf-1"
+      }]
+    }
+  });
+  assert.match(html, /Investment contributions<\/span><strong>₹5,000/);
+  assert.match(html, /Investment · PARAG PARIKH FLEXI CAP/);
+  assert.match(html, /Expenses<\/span><strong><span class="expense-amount expense-amount--[^"]+"(?: aria-label="[^"]*")?>₹0/);
+});
+
+test("ignored transactions are excluded, while linked EMIs remain cash outflow but not expenses", () => {
+  const transactions = [
+    { direction: "credit", amount: 100000, category: null, transaction_classification: "income", income_category: "salary" },
+    { direction: "debit", amount: 10000, category: "rent" },
+    { direction: "debit", amount: 25000, category: null, liability_id: "loan-1" },
+    { direction: "debit", amount: 30000, category: null, investment_account_id: "rd-1" },
+    { direction: "debit", amount: 10000, category: null, investment_holding_id: "mf-1" },
+    { direction: "debit", amount: 9000, category: null, investment_retirement_account_id: "epf-1" },
+    { direction: "debit", amount: 8000, category: "ignore" },
+    { direction: "credit", amount: 5000, category: "ignore" }
+  ];
+
+  assert.deepEqual(summarizeTransactions(transactions), {
+    income: 100000,
+    expenses: 10000,
+    loanPayments: 25000,
+    investmentContributions: 49000,
+    protectionPremiums: 0,
+    cashOutflow: 84000
+  });
+  assert.deepEqual(buildMonthlyCashflow([
+    ...transactions.map((transaction) => ({ ...transaction, transaction_date: "2026-12-12" }))
+  ])[0], {
+    period_start: "2026-12-01",
+    income: 100000,
+    expenses: 10000,
+    loan_payments: 25000,
+    investment_contributions: 49000,
+    protection_premiums: 0,
+    net_cashflow: 16000,
+    source: "transactions"
+  });
+});
+
+test("protection premiums are tracked separately from expenses and remain cash outflow", () => {
+  const transactions = [{
+    direction: "debit",
+    amount: 6061,
+    category: null,
+    protection_category: "term_insurance",
+    transaction_date: "2026-12-04"
+  }];
+  assert.deepEqual(summarizeTransactions(transactions), {
+    income: 0,
+    expenses: 0,
+    loanPayments: 0,
+    investmentContributions: 0,
+    protectionPremiums: 6061,
+    cashOutflow: 6061
+  });
+  assert.equal(buildMonthlyCashflow(transactions)[0].protection_premiums, 6061);
+  assert.equal(buildMonthlyCashflow(transactions)[0].net_cashflow, -6061);
+});
+
+test("Protection is a primary classification in statement review and saved transactions", () => {
+  const protectionTransaction = {
+    id: "txn-protection",
+    transaction_date: "2026-12-04",
+    description: "HDFC Life premium",
+    account_label: "HDFC",
+    direction: "debit",
+    amount: 6061,
+    category: null,
+    transaction_classification: "protection",
+    protection_category: "term_insurance"
+  };
+  assert.equal(getTransactionClassification(protectionTransaction), "protection");
+
+  const preview = renderStatementPreview({
+    rows: [{ ...protectionTransaction }],
+    fileName: "december.csv",
+    accountLabel: "HDFC",
+    protectionPaymentsAvailable: true
+  });
+  assert.match(preview, /value="protection" selected>Protection/);
+  assert.match(preview, /data-classification-fields="protection"/);
+  assert.match(preview, /data-preview-protection-type="0"/);
+  assert.match(preview, /Term Insurance/);
+
+  const history = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      holdings: [],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [protectionTransaction]
+    }
+  });
+  assert.match(history, /Protection · Term Insurance/);
+  assert.match(history, /data-saved-classification-fields="protection"/);
+  assert.match(history, /value="protection" selected>Protection/);
+  assert.match(history, /Protection type/);
+  assert.match(history, /Protection premiums<\/span><strong>₹6,061/);
+});
+
+test("Income credits show a selectable source in import review and saved history", () => {
+  const incomeTransaction = {
+    id: "txn-salary",
+    transaction_date: "2026-12-01",
+    description: "Monthly salary",
+    account_label: "HDFC",
+    direction: "credit",
+    amount: 80000,
+    category: null,
+    transaction_classification: "income",
+    income_category: "salary"
+  };
+  const preview = renderStatementPreview({
+    rows: [{ ...incomeTransaction }],
+    fileName: "december.csv",
+    accountLabel: "HDFC",
+    incomeCategoriesAvailable: true
+  });
+  assert.match(preview, /value="income" selected>Income/);
+  assert.match(preview, /data-classification-fields="income"/);
+  assert.match(preview, /data-preview-income-category="0"/);
+  assert.match(preview, /value="salary" selected>Salary/);
+
+  const history = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      holdings: [],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [incomeTransaction]
+    }
+  });
+  assert.doesNotMatch(history, /Income · Salary/);
+  assert.match(history, /data-saved-classification-fields="income"/);
+  assert.match(history, /value="salary" selected>Salary/);
+});
+
+test("statement classifications are remembered locally without storing merchant text", async () => {
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key)
+    }
+  });
+  try {
+    await rememberStatementClassification("UPI-BLINKIT-******1234 payment 123456789", {
+      type: "expense",
+      value: "groceries"
+    });
+    const [stored] = values.values();
+    assert.doesNotMatch(stored, /blinkit/i);
+    const rows = [{
+      direction: "debit",
+      description: "UPI-BLINKIT-*****9876 payment 987654321",
+      category: "ignore"
+    }];
+    await applyRememberedStatementCategories(rows);
+    assert.equal(rows[0].category, "groceries");
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previousStorage });
+  }
+});
+
+test("saved statement category memory can be cleared from browser storage", async () => {
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key)
+    }
+  });
+  try {
+    await rememberStatementClassification("UPI-BLINKIT-******1234 payment 123456789", {
+      type: "expense",
+      value: "groceries"
+    });
+    clearRememberedStatementCategories();
+    const rows = [{
+      direction: "debit",
+      description: "UPI-BLINKIT-*****9876 payment 987654321",
+      category: "ignore"
+    }];
+    await applyRememberedStatementCategories(rows);
+    assert.equal(rows[0].category, "ignore");
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previousStorage });
+  }
+});
+
+test("remembered income, protection, EMI, investment, and retirement choices restore correctly", async () => {
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value)
+    }
+  });
+  try {
+    await rememberStatementClassification("NACH-HDFC-LIFE-POLICY-123456", {
+      type: "protection",
+      value: "term_insurance"
+    });
+    await rememberStatementClassification("EMI-HDFC-HOME-LOAN-987654", {
+      type: "liability",
+      value: "loan-1"
+    });
+    await rememberStatementClassification("EMI-ICICI-CAR-LOAN-123789", {
+      type: "liability",
+      value: "loan-2"
+    });
+    await rememberStatementClassification("NACH-SBI-RD-456789", {
+      type: "investment",
+      value: "account:rd-1"
+    });
+    await rememberStatementClassification("SIP-HDFC-MUTUAL-FUND-456789", {
+      type: "investment",
+      value: "holding:mf-1"
+    });
+    await rememberStatementClassification("NACH-EPF-CONTRIBUTION-456789", {
+      type: "investment",
+      value: "retirement:epf-1"
+    });
+    await rememberStatementClassification("SALARY-TRANSFER-456789", {
+      type: "income",
+      value: "salary"
+    });
+
+    const rows = [
+      { direction: "credit", description: "SALARY TRANSFER 777777", category: null },
+      { direction: "debit", description: "NACH HDFC LIFE POLICY 888888", category: "ignore" },
+      { direction: "debit", description: "EMI HDFC HOME LOAN 111111", category: "ignore" },
+      { direction: "debit", description: "NACH SBI RD 222222", category: "ignore" },
+      { direction: "debit", description: "SIP HDFC MUTUAL FUND 222222", category: "ignore" },
+      { direction: "debit", description: "EMI ICICI CAR LOAN 333333", category: "ignore" },
+      { direction: "debit", description: "NACH EPF CONTRIBUTION 333333", category: "ignore" }
+    ];
+    await applyRememberedStatementCategories(rows, {
+      liabilities: [{ id: "loan-1" }],
+      accounts: [{ id: "rd-1", account_type: "rd", balance_type: "asset" }],
+      holdings: [{ id: "mf-1", holding_type: "mutual_fund" }],
+      retirementAccounts: [{ id: "epf-1" }],
+      investmentRetirementAvailable: true,
+      incomeAvailable: true
+    });
+
+    assert.equal(rows[0].income_category, "salary");
+    assert.equal(rows[0].transaction_classification, "income");
+    assert.equal(rows[1].protection_category, "term_insurance");
+    assert.equal(rows[1].transaction_classification, "protection");
+    assert.equal(rows[2].liability_id, "loan-1");
+    assert.equal(rows[3].investment_account_id, "rd-1");
+    assert.equal(rows[3].investmentContribution, true);
+    assert.equal(rows[4].investment_holding_id, "mf-1");
+    assert.equal(rows[4].investmentContribution, true);
+    assert.equal(rows[5].liability_id, undefined);
+    assert.equal(rows[5].category, "ignore");
+    assert.equal(rows[6].investment_retirement_account_id, "epf-1");
+    assert.equal(rows[6].investmentContribution, true);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previousStorage });
+  }
+});
+
+test("saved cash-flow periods subtract EMI payments from available cash", () => {
+  const [period] = buildMonthlyCashflow([], [{
+    period_start: "2026-11-01",
+    income: 100000,
+    expenses: 20000,
+    loan_payments: 10000,
+    investment_contributions: 5000
+  }]);
+  assert.equal(period.net_cashflow, 65000);
+});
+
+test("net worth includes supported assets and subtracts outstanding principal", () => {
+  assert.deepEqual(calculateNetWorth({
+    accounts: [
+      { balance_type: "asset", account_type: "savings_account", balance: 50000 },
+      { balance_type: "asset", account_type: "brokerage", balance: 200000 },
+      { balance_type: "liability", account_type: "other", balance: 30000 }
+    ],
+    holdings: [{ quantity: 10, current_price: 150, average_price: 100 }],
+    retirementAccounts: [{ balance: 40000 }],
+    liabilities: [{ outstanding_principal: 75000 }]
+  }), {
+    totalAssets: 91500,
+    totalLiabilities: 75000,
+    netWorth: 16500
+  });
+});
+
+test("net worth trend reports consecutive month changes without inventing gaps", () => {
+  const trend = getNetWorthTrend([
+    { period_start: "2026-10-01", net_worth: 100 },
+    { period_start: "2026-12-01", net_worth: 140 },
+    { period_start: "2027-01-01", net_worth: 160 }
+  ]);
+  assert.deepEqual(trend.map(({ period_start, change_from_previous_month }) => [period_start, change_from_previous_month]), [
+    ["2026-10-01", null],
+    ["2026-12-01", null],
+    ["2027-01-01", 20]
+  ]);
+});
+
+test("traditional life insurance can be recorded and classified as protection", () => {
+  const values = new FormData();
+  for (const [key, value] of Object.entries({
+    category: "life_insurance", provider: "Synthetic insurer",
+    premium_amount: "1000", premium_frequency: "yearly", coverage_amount: "500000"
+  })) values.set(key, value);
+  assert.equal(buildProtectionPolicyRecord(values).category, "life_insurance");
+  assert.equal(isProtectionCategory("life_insurance"), true);
+  assert.match(renderProtectionPolicyDialog(), /Life Insurance/);
+  assert.equal(summarizeProtectionPolicies([{ category: "life_insurance", coverage_amount: 500000 }]).totalLifeCoverage, 500000);
+});
+
+test("insurance type choices preserve existing policy data and use the selected type in coverage summaries", () => {
+  const policy = {
+    id: "policy-1", category: "health_insurance", provider: "Synthetic insurer",
+    premium_amount: 1000, premium_frequency: "yearly", coverage_amount: 500000,
+    policy_number: "saved-number", nominee: "saved-nominee", insurance_type: "corporate_term_insurance"
+  };
+  const values = new FormData();
+  for (const [key, value] of Object.entries(policy)) values.set(key, String(value));
+  const record = buildProtectionPolicyRecord(values, policy);
+  assert.equal(record.category, policy.category);
+  assert.equal(record.insurance_type, "corporate_term_insurance");
+  assert.equal(record.coverage_amount, 500000);
+  assert.equal(record.policy_number, "saved-number");
+  assert.equal(record.nominee, "saved-nominee");
+  values.delete("insurance_type");
+  assert.equal(buildProtectionPolicyRecord(values, policy).insurance_type, "corporate_term_insurance");
+  values.set("insurance_type", "");
+  assert.equal(buildProtectionPolicyRecord(values, policy).insurance_type, null);
+  const summary = summarizeProtectionPolicies([policy, { category: "corporate_health_insurance", coverage_amount: 250000 }]);
+  assert.equal(summary.totalLifeCoverage, 500000);
+  assert.equal(summary.totalHealthCoverage, 250000);
+  const html = renderProtection({ demo: false, data: { protectionPolicies: [policy] } });
+  assert.doesNotMatch(html, /data-policy-insurance-type/);
+  assert.match(html, /Insurance type: Corporate Term Insurance/);
+  const dialog = renderProtectionPolicyDialog(policy);
+  assert.match(dialog, /name="insurance_type"/);
+  assert.match(dialog, /value="corporate_term_insurance" selected/);
+  assert.match(dialog, /Personal Health Insurance|Corporate Life Insurance|Other Insurance/);
+});
+
+test("insurance type choices match the database constraint and new policy coverage formats", async () => {
+  const migration = await readFile(new URL("../supabase/migrations/20261212001000_insurance_types.sql", import.meta.url), "utf8");
+  const allowedTypes = [...migration.matchAll(/'([^']+)'/g)].map((match) => match[1]).sort();
+  assert.deepEqual(allowedTypes, insuranceTypes.map(({ value }) => value).sort());
+  assert.match(migration, /add column insurance_type text/i);
+  assert.doesNotMatch(migration, /\b(update|delete|drop)\b/i);
+  assert.equal(insuranceTypeCoverageCategory("corporate_term_insurance"), "term_insurance");
+  assert.equal(insuranceTypeCoverageCategory("corporate_health_insurance"), "corporate_health_insurance");
+  assert.equal(insuranceTypeCoverageCategory("bike_insurance"), "bike_insurance");
+  assert.equal(insuranceTypeCoverageCategory("other_motor_insurance"), "car_insurance");
+  assert.equal(insuranceTypeCoverageCategory("ulip_insurance"), "life_insurance");
+});
+
+test("annual premium commitments use the selected frequency and preserve paise", () => {
+  assert.deepEqual(
+    ["monthly", "quarterly", "half_yearly", "yearly", "one_time"].map((frequency) => annualPremiumCommitment(100.25, frequency)),
+    [1203, 401, 200.5, 100.25, 100.25]
+  );
+  assert.equal(annualPremiumCommitment(100, null), null);
+  assert.equal(annualPremiumCommitment("", "monthly"), null);
+  assert.equal(annualPremiumCommitment(-1, "yearly"), null);
+});
+
+test("protection summary separates health and life coverage and marks legacy premiums for review", () => {
+  const summary = summarizeProtectionPolicies([
+    { category: "health_insurance", coverage_amount: 1000000, premium_amount: 1000, premium_frequency: "monthly" },
+    { category: "corporate_health_insurance", coverage_amount: 500000, premium_amount: 500, premium_frequency: "yearly" },
+    { category: "term_insurance", coverage_amount: 5000000, premium_amount: 18000, premium_frequency: "yearly" },
+    { category: "car_insurance", vehicle_coverage_type: "third_party", premium_amount: 3000, premium_frequency: "one_time" },
+    { category: "bike_insurance", vehicle_coverage_type: "own_damage", insured_declared_value: 250000, premium_amount: 1000, premium_frequency: "half_yearly" },
+    { category: "car_insurance", coverage_amount: 700000, premium_amount: 9999 }
+  ]);
+  assert.equal(summary.policyCount, 6);
+  assert.equal(summary.totalAnnualPremium, 35500);
+  assert.equal(summary.knownPremiumCount, 5);
+  assert.equal(summary.unknownPremiumCount, 1);
+  assert.equal(summary.totalHealthCoverage, 1500000);
+  assert.equal(summary.totalLifeCoverage, 5000000);
+  assert.equal(summary.unknownVehicleCoverageCount, 1);
+});
+
+test("renewals include today through day 30 and show overdue separately", () => {
+  const policies = [
+    { renewal_date: "2026-12-11" },
+    { renewal_date: "2026-12-12" },
+    { renewal_date: "2027-01-11" },
+    { renewal_date: "2027-01-12" },
+    { renewal_date: null }
+  ];
+  const summary = summarizeProtectionPolicies(policies, new Date(2026, 11, 12, 12));
+  assert.deepEqual(summary.upcomingRenewals.map(({ renewal_date }) => renewal_date), ["2026-12-12", "2027-01-11"]);
+  assert.deepEqual(summary.overdueRenewals.map(({ renewal_date }) => renewal_date), ["2026-12-11"]);
+});
+
+test("vehicle protection shows statutory liability or IDV and legacy policies need review", () => {
+  const data = { protectionPolicies: [
+    { id: "tp", provider: "Third party policy", category: "car_insurance", premium_amount: 1500, premium_frequency: "yearly", vehicle_coverage_type: "third_party" },
+    { id: "idv", provider: "Own damage policy", category: "bike_insurance", premium_amount: 100.25, premium_frequency: "quarterly", vehicle_coverage_type: "own_damage", insured_declared_value: 250000 },
+    { id: "comp", provider: "Comprehensive policy", category: "car_insurance", premium_amount: 600, premium_frequency: "yearly", vehicle_coverage_type: "comprehensive", insured_declared_value: 550000 },
+    { id: "old", provider: "Legacy policy", category: "car_insurance", premium_amount: 5000, coverage_amount: 600000 }
+  ] };
+  const html = renderProtection({ demo: false, data });
+  assert.match(html, /Third Party Liability<\/span>Coverage Amount: Statutory Liability Coverage/);
+  assert.match(html, /Insured Declared Value \(IDV\): ₹2,50,000/);
+  assert.match(html, /Coverage Type: Comprehensive<\/span>Insured Declared Value \(IDV\): ₹5,50,000/);
+  assert.match(html, /₹401/);
+  assert.match(html, /Known premiums only · 1 policy needs review/);
+  assert.match(html, /1 vehicle policy has an unspecified coverage type/);
+  assert.match(html, /Previously recorded coverage \(unverified\): ₹6,00,000/);
+  const form = renderProtectionPolicyDialog(data.protectionPolicies[3]);
+  assert.match(form, /Previously recorded coverage: ₹6,00,000/);
+  assert.match(form, /Not specified \(saved premium retained\)/);
+  assert.match(form, /Not specified \(saved coverage retained\)/);
+  assert.match(form, /name="insured_declared_value"[^>]*value="600000"/);
+  assert.doesNotMatch(form, /name="premium_frequency" required/);
+  assert.doesNotMatch(form, /name="vehicle_coverage_type" required/);
+});
+
+test("editing legacy policies preserves saved details without requiring new fields", () => {
+  const existing = {
+    category: "car_insurance",
+    provider: "Example policy",
+    premium_amount: 800,
+    coverage_amount: 600000,
+    policy_number: "example-number",
+    renewal_date: "2027-01-01",
+    nominee: "Example nominee"
+  };
+  const values = new FormData();
+  for (const [key, value] of Object.entries(existing)) values.set(key, String(value));
+
+  const unchanged = buildProtectionPolicyRecord(values, existing);
+  assert.deepEqual(unchanged, {
+    ...existing,
+    premium_frequency: null,
+    vehicle_coverage_type: null,
+    insured_declared_value: null
+  });
+
+  values.set("vehicle_coverage_type", "own_damage");
+  values.set("insured_declared_value", String(existing.coverage_amount));
+  const ownDamage = buildProtectionPolicyRecord(values, existing);
+  assert.equal(ownDamage.coverage_amount, 600000);
+  assert.equal(ownDamage.insured_declared_value, 600000);
+  assert.equal(ownDamage.premium_frequency, null);
+
+  values.set("vehicle_coverage_type", "third_party");
+  const thirdParty = buildProtectionPolicyRecord(values, {
+    ...existing,
+    vehicle_coverage_type: "own_damage",
+    insured_declared_value: 550000
+  });
+  assert.equal(thirdParty.coverage_amount, 600000);
+  assert.equal(thirdParty.insured_declared_value, 550000);
+  assert.throws(() => buildProtectionPolicyRecord(values), /frequency/i);
+});
+
+test("dashboard separates emergency and retirement funds from other assets", () => {
+  const html = renderDashboard({
+    demo: false,
+    data: {
+      accounts: [{ name: "Savings", balance_type: "asset", account_type: "savings_account", balance: 100000 }],
+      holdings: [{ name: "Index fund", quantity: 100, current_price: 500, average_price: 400 }],
+      retirementAccounts: [
+        { name: "EPF", account_type: "epf", balance: 20000 },
+        { name: "NPS", account_type: "nps", balance: 5000 }
+      ],
+      liabilities: [{ outstanding_principal: 10000 }],
+      protectionPolicies: [],
+      goals: [{
+        name: "Emergency fund",
+        category: "emergency_fund",
+        status: "active",
+        target_amount: 50000,
+        current_amount: 27000,
+        linked_assets: [
+          { asset_type: "savings_account", contribution_value: 20000 },
+          { asset_type: "epf", contribution_value: 7000 }
+        ]
+      }, {
+        name: "Emergency reserve",
+        category: "other",
+        status: "active",
+        target_amount: 40000,
+        current_amount: 15000,
+        linked_assets: [{ asset_type: "savings_account", contribution_value: 15000 }]
+      }],
+      cashflow: [],
+      netWorthSnapshots: [],
+      goalContributions: []
+    }
+  });
+
+  assert.match(html, /Assets<\/span><strong>₹1,15,000<\/strong>/);
+  assert.match(html, /Emergency fund<\/span><strong>₹35,000<\/strong>/);
+  assert.match(html, /Retirement fund<\/span><strong>₹25,000<\/strong>/);
+  assert.match(html, /Net worth<\/span><strong>₹1,65,000<\/strong>/);
+  assert.match(html, /This month/);
+  assert.doesNotMatch(html, /Protection summary|Tracked assets|Month-over-month/);
+  assert.doesNotMatch(html, /Goal progress<\/span><strong>/);
+  assert.doesNotMatch(html, /Monthly expenses<\/span><strong>/);
+
+  const demo = renderDashboard({ demo: true });
+  assert.match(demo, /Monthly snapshot/);
+  assert.doesNotMatch(demo, /chart-wrap|date-range|Asset allocation|A small insight/);
+});
+
+test("investments groups cash and market assets without retirement accounts", () => {
+  const html = renderInvestments({
+    demo: false,
+    data: {
+      accounts: [
+        { id: "savings-1", name: "Bank savings", account_type: "savings_account", balance_type: "asset", balance: 25000 },
+        { id: "rd-1", name: "Recurring deposit", account_type: "rd", balance_type: "asset", balance: 40000 }
+      ],
+      holdings: [
+        { id: "mf-1", name: "Index fund", symbol: "INDEX", holding_type: "mutual_fund", quantity: 1, average_price: 1000, current_price: 1100, source: "manual" },
+        { id: "stock-1", name: "Example stock", symbol: "EXM", holding_type: "equity", quantity: 10, average_price: 10, current_price: 12, source: "manual" }
+      ],
+      retirementAccounts: [
+        { id: "epf-1", name: "EPF", account_type: "epf", balance: 100000 },
+        { id: "nps-1", name: "NPS", account_type: "nps", balance: 5000 }
+      ],
+      goalAssetValues: [],
+      goals: []
+    }
+  });
+
+  const cashPosition = html.indexOf("Cash and deposits");
+  const marketPosition = html.indexOf("Market investments");
+  assert.ok(cashPosition >= 0);
+  assert.ok(cashPosition < marketPosition);
+  assert.doesNotMatch(html, />Retirement<\/h3>|EPF|NPS/);
+  assert.equal((html.match(/class="investment-asset-class"/g) || []).length, 2);
+  assert.match(html, /Investment assets<\/span><strong>₹66,220<\/strong><small>4 tracked assets/);
+});
+
+test("finance sections expose create forms and goal-aware investment entry", () => {
+  const investmentPage = renderInvestments({
+    demo: false,
+    data: {
+      accounts: [],
+      holdings: [],
+      retirementAccounts: [],
+      goalAssetValues: [],
+      goals: []
+    }
+  });
+  const protectionPage = renderProtection({ demo: false, data: { protectionPolicies: [] } });
+  const liabilityPage = renderLiabilities({ demo: false, data: { liabilities: [] } });
+
+  assert.match(investmentPage, /data-action="add-investment-asset"/);
+  assert.match(investmentPage, /id="investment-asset-dialog"/);
+  const assetForm = renderInvestmentAssetDialog(
+    { goals: [{ id: "goal-1", name: "Child education", target_amount: 2500000 }] },
+    null,
+    "savings_account",
+    ["savings_account", "rd", "fd", "mutual_fund", "stocks"]
+  );
+  assert.match(assetForm, /Assign this asset to a goal/);
+  assert.match(assetForm, /Select Existing Goal/);
+  assert.match(assetForm, /Create New Goal/);
+  assert.doesNotMatch(assetForm, /No Goal|value="no_goal"/);
+  assert.match(assetForm, /value="existing" selected/);
+  const noGoals = renderInvestmentAssetDialog({ goals: [] }, null, "savings_account", ["savings_account"]);
+  assert.match(noGoals, /value="create_new" selected/);
+  const unassigned = renderInvestmentAssetDialog({ goals: [] }, {
+    type: "savings_account", recordId: "legacy", name: "Existing", value: 100, goalAllocations: []
+  });
+  assert.doesNotMatch(unassigned, /value="no_goal"|value="keep"/);
+  const assigned = renderInvestmentAssetDialog({ goals: [] }, {
+    type: "savings_account", recordId: "existing", name: "Existing", value: 100,
+    goalAllocations: [{ goalId: "goal-1", goalName: "Existing", percent: 100 }]
+  });
+  assert.match(assigned, /value="keep" selected/);
+  const retirement = renderInvestmentAssetDialog({ goals: [] }, null, "epf", ["epf"]);
+  assert.match(retirement, /value="no_goal" selected/);
+  assert.doesNotMatch(assetForm, /<option value="epf"|<option value="nps"/);
+  assert.match(protectionPage, /id="protection-policy-dialog"/);
+  assert.match(renderProtectionPolicyDialog(), /Health Insurance/);
+  assert.match(liabilityPage, /id="liability-dialog"/);
+  assert.match(renderLiabilityDialog(), /Original loan amount/);
+});
+
+test("retirement page uses the saved EPF and NPS accounts", () => {
+  const html = renderRetirement({
+    demo: false,
+    data: {
+      retirementAccounts: [
+        { id: "epf-1", account_type: "epf", name: "My EPF", balance: 1200000, monthly_contribution: 15000 },
+        { id: "nps-1", account_type: "nps", name: "My NPS", balance: 300000, monthly_contribution: 5000 }
+      ],
+      accounts: [],
+      holdings: [],
+      goalAssetValues: [],
+      goals: []
+    }
+  });
+  assert.match(html, /data-action="add-retirement-account"/);
+  assert.match(html, /id="epf-passbook-form"/);
+  assert.match(html, /value="epf-1">MY EPF/);
+  assert.match(html, /id="epf-passbook-dialog"/);
+  assert.match(html, /MY EPF/);
+  assert.match(html, /MY NPS/);
+  assert.match(html, /₹12,00,000/);
+  assert.match(html, /₹15,00,000/);
+  assert.match(html, /These EPF and NPS records are included in net worth and goal progress/);
+  assert.match(html, /data-asset-type="epf"/);
+
+  const retirementDialog = renderInvestmentAssetDialog({}, null, "epf", ["epf", "nps"]);
+  assert.match(retirementDialog, /Add retirement account/);
+  assert.match(retirementDialog, /value="epf" selected>EPF/);
+  assert.match(retirementDialog, /value="nps"\s*>NPS/);
+  assert.doesNotMatch(retirementDialog, /value="rd"/);
+});
+
+test("ignored transactions remain visible and selectable in history", () => {
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      liabilities: [{ id: "loan-1", name: "Home loan" }],
+      transactionsAvailable: true,
+      transactions: [{
+        id: "txn-1",
+        transaction_date: "2026-12-10",
+        description: "Unknown merchant",
+        account_label: "HDFC",
+        direction: "debit",
+        amount: 300,
+        category: "ignore"
+      }]
+    }
+  });
+  assert.match(html, /Unknown merchant/);
+  assert.match(html, /<span class="transaction-category-ignored">Irrelevant<\/span>/);
+  assert.match(html, /aria-label="Edit category for Unknown merchant" aria-expanded="false"/);
+  assert.match(html, /class="transaction-classification-editor" hidden/);
+  assert.match(html, /value="ignore" selected>Ignore/);
+  assert.match(html, /class="transaction-category-select transaction-category-ignored"/);
+  assert.match(html, /value="expense" >Expense/);
+  assert.match(html, /value="investment" >Investment/);
+  assert.match(html, /value="emi" >EMI Transaction/);
+  assert.match(html, /value="irrelevant" selected>Irrelevant/);
+  assert.match(html, /Irrelevant transactions/);
+  assert.match(html, /Expenses<\/span><strong><span class="expense-amount expense-amount--[^"]+"(?: aria-label="[^"]*")?>₹0/);
+});
+
+test("Expense Ignore stays in transaction history while Irrelevant is separated", () => {
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [
+        {
+          id: "txn-expense-ignore",
+          transaction_date: "2026-12-10",
+          description: "Expense ignored by category",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 300,
+          category: "ignore",
+          transaction_classification: "expense"
+        },
+        {
+          id: "txn-irrelevant",
+          transaction_date: "2026-12-11",
+          description: "Irrelevant bank alert",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 500,
+          category: "ignore",
+          transaction_classification: "irrelevant"
+        }
+      ]
+    }
+  });
+  assert.match(html, /Expense ignored by category/);
+  assert.match(html, /transaction-category-expense">Ignore<\/span>/);
+  assert.match(html, /Irrelevant bank alert/);
+  assert.equal((html.match(/transaction-row-irrelevant/g) || []).length, 1);
+  assert.match(html, /Expenses<\/span><strong><span class="expense-amount expense-amount--[^"]+"(?: aria-label="[^"]*")?>₹0/);
+});
+
+test("monthly outflow chart exposes category totals and percentage tooltips", () => {
+  setTransactionsMonth("all");
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [
+        {
+          id: "txn-fuel",
+          transaction_date: "2026-12-10",
+          description: "Fuel",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 4850,
+          category: "fuel",
+          transaction_classification: "expense"
+        },
+        {
+          id: "txn-groceries",
+          transaction_date: "2026-12-11",
+          description: "Groceries",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 1000,
+          category: "groceries",
+          transaction_classification: "expense"
+        }
+      ]
+    }
+  });
+  assert.match(html, /Fuel · ₹4,850 · 82\.9% of monthly spend/);
+  assert.match(html, /role="tooltip"/);
+  assert.match(html, /id="transactions-month"/);
+});
+
+test("expense transaction history colors expense, investment, and EMI classifications", () => {
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [{ id: "rd-1", name: "House RD", account_type: "rd", balance_type: "asset" }],
+      liabilities: [{ id: "loan-1", name: "Home loan" }],
+      transactionsAvailable: true,
+      transactions: [
+        {
+          id: "txn-rent",
+          transaction_date: "2026-12-01",
+          description: "Rent",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 30000,
+          category: "rent"
+        },
+        {
+          id: "txn-rd",
+          transaction_date: "2026-12-02",
+          description: "RD installment",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 5000,
+          category: null,
+          investment_account_id: "rd-1"
+        },
+        {
+          id: "txn-emi",
+          transaction_date: "2026-12-03",
+          description: "Loan payment",
+          account_label: "HDFC",
+          direction: "debit",
+          amount: 10000,
+          category: null,
+          liability_id: "loan-1"
+        }
+      ]
+    }
+  });
+  assert.match(html, /class="transaction-category-select transaction-category-expense"/);
+  assert.match(html, /class="transaction-payment-type transaction-payment-investment">Investment · HOUSE RD/);
+  assert.match(html, /class="transaction-payment-type transaction-payment-emi">EMI · Home loan/);
+  const categoryOptions = html.match(/<select class="transaction-category-select[^"]*"[\s\S]*?<\/select>/)[0];
+  assert.ok(categoryOptions.indexOf("Trips") < categoryOptions.indexOf("Ignore"));
+});
+
+test("linked deposit contributions are excluded from expenses but tracked as investment cash outflow", () => {
+  const html = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [{ id: "rd-1", name: "House RD", account_type: "rd", balance_type: "asset" }],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [{
+        id: "txn-rd",
+        transaction_date: "2026-12-01",
+        description: "RD installment",
+        account_label: "HDFC",
+        direction: "debit",
+        amount: 30000,
+        category: null,
+        investment_account_id: "rd-1"
+      }]
+    }
+  });
+  assert.match(html, /Investment contributions<\/span><strong>₹30,000/);
+  assert.match(html, /Investment · HOUSE RD/);
+  assert.match(html, /Expenses<\/span><strong><span class="expense-amount expense-amount--[^"]+"(?: aria-label="[^"]*")?>₹0/);
+});
+
+test("expense transaction history can be filtered by statement account tabs", () => {
+  const data = {
+    accounts: [],
+    liabilities: [],
+    transactionsAvailable: true,
+    transactions: [
+      {
+        id: "txn-hdfc",
+        transaction_date: "2026-12-01",
+        description: "HDFC grocery",
+        account_label: "HDFC",
+        direction: "debit",
+        amount: 500,
+        category: "groceries"
+      },
+      {
+        id: "txn-icici",
+        transaction_date: "2026-12-02",
+        description: "ICICI fuel",
+        account_label: "ICICI",
+        direction: "debit",
+        amount: 700,
+        category: "fuel"
+      }
+    ]
+  };
+  setTransactionsMonth("all");
+  setTransactionsAccount(null);
+  const allAccounts = renderTransactions({ data, demo: false });
+  assert.match(allAccounts, /All accounts<span>2<\/span>/);
+  assert.match(allAccounts, /HDFC<span>1<\/span>/);
+  assert.match(allAccounts, /ICICI<span>1<\/span>/);
+  assert.match(allAccounts, /HDFC grocery/);
+  assert.match(allAccounts, /ICICI fuel/);
+
+  setTransactionsAccount("HDFC");
+  const hdfcOnly = renderTransactions({ data, demo: false });
+  assert.match(hdfcOnly, /HDFC grocery/);
+  assert.match(hdfcOnly, /data-transaction-account-row="ICICI" hidden><td>/);
+  setTransactionsAccount(null);
+});
+
+test("statement review classifies transactions and supports investment asset creation", () => {
+  const html = renderStatementPreview({
+    rows: [{
+      transaction_date: "2026-12-01",
+      description: "RD installment",
+      direction: "debit",
+      amount: 30000,
+      category: null,
+      investmentContribution: true,
+      investmentAccountChoice: "rd-1"
+    }],
+    fileName: "statement.pdf",
+    skippedRows: 0,
+    accountLabel: "HDFC",
+    accounts: [{ id: "rd-1", name: "House RD", account_type: "rd", balance_type: "asset" }],
+    liabilities: [{ id: "car-loan", name: "Car loan" }],
+    goals: [{
+      id: "house-goal",
+      name: "House",
+      status: "active",
+      target_amount: 100000,
+      linked_assets: [{ financial_account_id: "rd-1" }]
+    }]
+  });
+  assert.match(html, /data-preview-classification="0"/);
+  assert.match(html, /value="investment" selected>Investment/);
+  assert.match(html, /HOUSE RD · Recurring Deposit \(RD\)/);
+  assert.match(html, /Linked goal: House/);
+  assert.match(html, /adds ₹30,000 \(30.00% of target\)/);
+  assert.match(html, /data-preview-add-investment-asset="0">Create a new asset/);
+  assert.match(html, /data-preview-new-asset-name="0"/);
+  assert.match(html, /data-preview-new-asset-goal="0"/);
+  assert.match(html, /data-preview-new-goal-name="0"/);
+  assert.match(html, /Create a new goal/);
+  assert.doesNotMatch(html, /data-preview-investment-type/);
+  assert.match(html, /Protection type/);
+  assert.match(html, /Term Insurance/);
+  assert.match(html, /EMI Transaction/);
+  assert.match(html, /Car loan/);
+  assert.match(html, /data-preview-investment-asset="0"/);
+
+  const unavailableInvestment = renderStatementPreview({
+    rows: [{
+      transaction_date: "2026-12-01",
+      description: "Recurring deposit",
+      direction: "debit",
+      amount: 30000,
+      category: null,
+      investmentContribution: true
+    }],
+    fileName: "statement.pdf",
+    skippedRows: 0,
+    accountLabel: "HDFC",
+    investmentContributionsAvailable: false,
+    investmentHoldingsAvailable: false,
+    investmentRetirementAvailable: false
+  });
+  assert.match(unavailableInvestment, /latest Supabase migration/);
+
+  const suggestedEmi = renderStatementPreview({
+    rows: [{
+      transaction_date: "2026-12-07",
+      description: "EMI 170192136 CHQ 517019213616",
+      direction: "debit",
+      amount: 24956,
+      category: null,
+      liabilityPaymentSuggested: true
+    }],
+    fileName: "statement.pdf",
+    skippedRows: 0,
+    accountLabel: "HDFC",
+    liabilities: [{ id: "home-loan", name: "Home loan" }]
+  });
+  assert.match(suggestedEmi, /data-preview-liability-toggle="0" checked/);
+  assert.match(suggestedEmi, /data-preview-liability="0"/);
+  assert.match(suggestedEmi, /value="emi" selected>EMI Transaction/);
+
+  const rememberedEmi = renderStatementPreview({
+    rows: [{
+      transaction_date: "2026-12-01",
+      description: "Home loan EMI",
+      direction: "debit",
+      amount: 24956,
+      category: null,
+      liability_id: "car-loan"
+    }],
+    fileName: "statement.pdf",
+    skippedRows: 0,
+    accountLabel: "HDFC",
+    liabilities: [{ id: "car-loan", name: "Home loan" }]
+  });
+  assert.match(rememberedEmi, /data-preview-liability-toggle="0" checked/);
+  assert.match(rememberedEmi, /data-preview-liability="0"/);
+  assert.match(rememberedEmi, /value="car-loan" selected/);
+
+  const withoutMigration = renderStatementPreview({
+    rows: [{ transaction_date: "2026-12-01", description: "RD installment", direction: "debit", amount: 30000, category: "ignore" }],
+    fileName: "statement.pdf",
+    skippedRows: 0,
+    accountLabel: "HDFC",
+    investmentContributionsAvailable: false,
+    protectionPaymentsAvailable: false,
+    liabilityPaymentsAvailable: false
+  });
+  assert.doesNotMatch(withoutMigration, /data-preview-investment-toggle/);
+  assert.doesNotMatch(withoutMigration, /data-preview-protection-toggle/);
+  assert.doesNotMatch(withoutMigration, /data-preview-liability-toggle/);
+  assert.match(withoutMigration, /latest Supabase migration/);
+});
+
+test("protection payment transactions appear under Protection and not Expenses", () => {
+  const transaction = {
+    id: "txn-term",
+    transaction_date: "2026-12-04",
+    description: "HDFC Life premium",
+    account_label: "HDFC",
+    direction: "debit",
+    amount: 6061,
+    category: null,
+    protection_category: "term_insurance"
+  };
+  const expensesHtml = renderTransactions({
+    demo: false,
+    data: {
+      accounts: [],
+      liabilities: [],
+      transactionsAvailable: true,
+      transactions: [transaction]
+    }
+  });
+  assert.match(expensesHtml, /Protection · Term Insurance/);
+  assert.match(expensesHtml, /Protection premiums<\/span><strong>₹6,061/);
+  assert.match(expensesHtml, /Expenses<\/span><strong><span class="expense-amount expense-amount--[^"]+"(?: aria-label="[^"]*")?>₹0/);
+
+  const protectionHtml = renderProtection({
+    demo: false,
+    data: { protectionPolicies: [], transactions: [transaction] }
+  });
+  assert.match(protectionHtml, /Statement premium payments/);
+  assert.match(protectionHtml, /Term Insurance/);
+  assert.match(protectionHtml, /₹6,061/);
+});

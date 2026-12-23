@@ -1,0 +1,28 @@
+{
+  "name": "finance-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test",
+    "preview": "vite preview",
+    "supabase:start": "npx supabase start",
+    "supabase:stop": "npx supabase stop",
+    "supabase:status": "npx supabase status",
+    "supabase:reset": "npx supabase db reset",
+    "supabase:push": "npx supabase db push --remote"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.57.4",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "vite": "^6.3.5"
+  }
+}

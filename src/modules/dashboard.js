@@ -36,11 +36,12 @@ function renderDemoDashboard() {
   const plannedPercent = Math.round(plannedWealth / totalWealth * 100);
   const uncommittedPercent = 100 - plannedPercent;
   
-  return `${pageHeading({ eyebrow: "Sample workspace", title: "Your financial overview", description: "A quick view of your finances using illustrative sample data." })}
-    
-    <div class="overview-toolbar">
-      <button class="month-selector">${icons.calendar} December 2026</button>
-    </div>
+  return `${pageHeading({
+    eyebrow: "Sample workspace",
+    title: "Your financial overview",
+    description: "A quick view of your finances using illustrative sample data.",
+    action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
+  })}
     
     <div class="dashboard-first-row">
       <div class="health-card-section">
@@ -250,11 +251,12 @@ function renderPrivateDashboard(data) {
     </div>`;
   }).join("");
 
-  return `${pageHeading({ eyebrow: "Private workspace", title: "Your financial overview", description: "Key balances, goals, and this month's cash flow." })}
-    
-    <div class="overview-toolbar">
-      <button class="month-selector">${icons.calendar} December 2026</button>
-    </div>
+  return `${pageHeading({
+    eyebrow: "Private workspace",
+    title: "Your financial overview",
+    description: "Key balances, goals, and this month's cash flow.",
+    action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
+  })}
     
     <div class="dashboard-first-row">
       <div class="health-card-section">

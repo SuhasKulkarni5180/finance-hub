@@ -6,8 +6,11 @@ export const expenseCategories = [
   { value: "car_maintenance", label: "Car Maintenance and Services" },
   { value: "entertainment", label: "Entertainment" },
   { value: "eating_out", label: "Eating Out" },
-  { value: "trips", label: "Trips" },
-  { value: "ignore", label: "Ignore" }
+  { value: "trips", label: "Trips" }
+];
+
+export const irrelevantCategories = [
+  { value: "ignore", label: "Irrelevant" }
 ];
 
 export const protectionCategories = [

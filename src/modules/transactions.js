@@ -1,5 +1,5 @@
 import { dataTable, escapeHtml, metricCard, money, pageHeading, preciseMoney, sectionTitle } from "../components/finance-ui.js";
-import { calculateSalaryReserve, incomeCategories, isIgnoredTransaction, isInvestmentContribution, isLiabilityPayment, protectionCategories, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
+import { calculateSalaryReserve, incomeCategories, irrelevantCategories, isIgnoredTransaction, isInvestmentContribution, isLiabilityPayment, protectionCategories, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
 import { transactionCategories } from "../lib/statement-parser.js";
 import { incomePrivacyButton, incomeVisibilityAttributes, sensitiveIncome } from "../lib/income-privacy.js";
 import { banks } from "../lib/document-validation.js";
@@ -68,30 +68,42 @@ function selectedExpenseCategory(transaction) {
 }
 
 function renderUploadForm() {
-  const institutions = [...banks].sort((left, right) => left.name.localeCompare(right.name))
+  const banksList = banks && banks.length > 0 ? banks : [
+    { name: "HDFC Bank" },
+    { name: "ICICI Bank" },
+    { name: "State Bank of India" },
+    { name: "Axis Bank" }
+  ];
+  const institutions = [...banksList].sort((left, right) => left.name.localeCompare(right.name))
     .map((bank) => `<option value="${escapeHtml(bank.name)}">${escapeHtml(bank.name)}</option>`).join("");
-  return `<section class="card statement-upload-card">
-    <div><h2>Upload a monthly statement</h2><p>Scan a bank PDF to review transactions. Files are processed on this device and are never saved.</p></div>
-    <form id="statement-upload-form" class="statement-upload-form">
-      <label class="form-field"><span>Bank</span><select name="institution" id="statement-bank" required><option value="">Choose a bank</option>${institutions}<option value="other">Other bank</option></select></label>
-      <label class="form-field" data-custom-bank-field hidden><span>Other bank name</span><input name="customBankName" maxlength="80" autocomplete="organization" disabled></label>
-      <div class="document-file-control"><label class="form-field"><span>Statement file</span><input name="statement" type="file" accept=".pdf,application/pdf" data-document-file required></label><button class="link-button" type="button" data-remove-document hidden>Remove file</button></div>
-      <label class="form-field"><span>PDF password <small>(if required)</small></span><input name="pdfPassword" type="password" autocomplete="off" placeholder="Used only in this browser"></label>
-      <p class="statement-upload-error" role="alert" hidden></p>
-      <p class="statement-upload-note">The account is detected from the statement. Only its last four characters are used for identification. Supports text-based PDFs up to 12 MB; scanned/image-only PDFs are not supported. The password is not uploaded or saved.</p>
-      <button class="primary-button" type="submit">Scan statement</button>
-    </form>
-  </section>
+  return `<dialog class="statement-upload-dialog" id="upload-form-section">
+    <div class="statement-upload-modal">
+      <div class="statement-upload-header">
+        <h2>Upload a monthly statement</h2>
+        <button type="button" class="statement-upload-close" aria-label="Close upload form" data-action="close-upload">×</button>
+      </div>
+      <p>Scan a bank PDF to review transactions. Files are processed on this device and are never saved.</p>
+      <form id="statement-upload-form" class="statement-upload-form">
+        <label class="form-field"><span>Bank</span><select name="institution" id="statement-bank" required><option value="">Choose a bank</option>${institutions}<option value="other">Other bank</option></select></label>
+        <label class="form-field" data-custom-bank-field hidden><span>Other bank name</span><input name="customBankName" maxlength="80" autocomplete="organization" disabled></label>
+        <div class="document-file-control"><label class="form-field"><span>Statement file</span><input name="statement" type="file" accept=".pdf,application/pdf" data-document-file required></label><button class="link-button" type="button" data-remove-document hidden>Remove file</button></div>
+        <label class="form-field"><span>PDF password <small>(if required)</small></span><input name="pdfPassword" type="password" autocomplete="off" placeholder="Used only in this browser"></label>
+        <p class="statement-upload-error" role="alert" hidden></p>
+        <p class="statement-upload-note">The account is detected from the statement. Only its last four characters are used for identification. Supports text-based PDFs up to 12 MB; scanned/image-only PDFs are not supported. The password is not uploaded or saved.</p>
+        <button class="primary-button" type="submit">Scan statement</button>
+      </form>
+    </div>
+  </dialog>
   <dialog class="statement-preview" id="statement-preview"></dialog>`;
 }
 
 function categorySelect(transaction) {
   const categories = transaction.direction === "credit"
-    ? [{ value: "", label: "Income" }, transactionCategories.find(({ value }) => value === "ignore")]
+    ? [{ value: "", label: "Income" }, ...irrelevantCategories]
     : [
       { value: "", label: "Choose a category" },
       ...transactionCategories.filter(({ value }) => value !== "ignore"),
-      ...transactionCategories.filter(({ value }) => value === "ignore")
+      ...irrelevantCategories
     ];
   const options = categories.map(({ value, label }) => {
     const selected = transaction.category === (value || null) ? " selected" : "";
@@ -418,7 +430,7 @@ function findPossibleDuplicateStatements(transactions, splitAllocations) {
   return new Set([...groups.values()].filter((ids) => ids.length > 1).flat());
 }
 
-function renderTransactionsTable(transactions, liabilities, accounts, holdings, retirementAccounts, goals, retirementAvailable, selectedAccountLabel, incomeCategoriesAvailable = true, linkedQuickEntries = new Map(), splitAllocations = new Map(), possibleDuplicates = new Set()) {
+function renderTransactionsTable(transactions, liabilities, accounts, holdings, retirementAccounts, goals, retirementAvailable, selectedAccountLabel, incomeCategoriesAvailable = true, linkedQuickEntries = new Map(), splitAllocations = new Map(), possibleDuplicates = new Set(), isIrrelevant = false) {
   const choices = investmentAssets(accounts, holdings, retirementAccounts, retirementAvailable);
   const rows = transactions.map((transaction) => {
     const amount = Number(transaction.amount);
@@ -434,7 +446,8 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       const linkAction = transaction.statement_transaction_id
         ? `<button class="link-button" type="button" data-quick-unlink="${escapeHtml(transaction.id)}">Unlink</button>`
         : `<button class="link-button" type="button" data-find-quick-match="quick" data-match-id="${escapeHtml(transaction.id)}">Find match</button>`;
-      return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? sensitiveIncome(description) : escapeHtml(description)}</strong><span class="table-secondary">Quick Add</span></td><td>${isCredit ? sensitiveIncome(detail) : escapeHtml(detail)} <button class="link-button" type="button" data-quick-delete="${escapeHtml(transaction.id)}" ${transaction.statement_transaction_id ? 'data-quick-linked="true"' : ""}>Delete</button></td><td>${linkAction}</td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? sensitiveIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+      const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown"><button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
+    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? sensitiveIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}</td><td>${transaction.transaction_type} · ${transaction.transaction_type}</td><td>${linkAction} ${actionsMenu}</td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? sensitiveIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
     }
     const investmentAsset = choices.find((asset) => asset.choice === investmentChoice(transaction));
     const investmentName = investmentAsset ? investmentAssetLabel(investmentAsset) : null;
@@ -472,7 +485,7 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       <div class="transaction-classification-fields" data-saved-classification-fields="emi" ${currentClassification === "emi" ? "" : "hidden"}>${liabilitySelect(transaction, liabilities)}</div>
       <div class="transaction-editor-actions"><button class="primary-button" type="button" data-action="save-transaction-classification">Save</button><button class="secondary-button" type="button" data-action="cancel-transaction-classification">Cancel</button></div>
     </div>`;
-    const rowClass = currentClassification === "irrelevant" ? " class=\"transaction-row-irrelevant\"" : "";
+    const rowClass = (currentClassification === "irrelevant" || isIrrelevant) ? " class=\"transaction-row-irrelevant\"" : "";
     const allocations = splitAllocations.get(transaction.id);
     const hasSplit = Boolean(allocations?.length);
     const splitButton = transaction.split_parent_id
@@ -482,7 +495,7 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
     const splitOriginal = hasSplit && isCreditBill(transaction) ? ` data-bill-split-original="${escapeHtml(transaction.id)}"` : "";
     const splitNotice = isCreditBill(transaction) && !hasSplit && currentClassification === "irrelevant"
       ? '<span class="table-secondary">Excluded from totals. Use Split to allocate this bill later.</span>' : "";
-    const editButton = transaction.split_parent_id || hasSplit ? "" : `<button class="transaction-edit-button" type="button" data-action="toggle-transaction-classification" aria-label="${transaction.direction === "credit" ? "Edit income transaction category" : `Edit category for ${escapeHtml(transaction.description)}`}" aria-expanded="false">Edit</button>`;
+    const canEdit = !transaction.split_parent_id && !hasSplit;
     const isCredit = transaction.direction === "credit";
     const originalDescription = String(transaction.description ?? "");
     const displayDescription = formatTransactionDescription(originalDescription);
@@ -498,13 +511,18 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
     const linkedSubcategory = linkedQuick && quickSubcategories[`${linkedQuick.transaction_type}:${linkedQuick.quick_category}`]
       ?.find(([value]) => value === linkedQuick.subcategory)?.[1];
     const linkedDetails = linkedQuick && ([linkedQuick.note, linkedSubcategory].filter(Boolean).join(" - ") || "—");
+    const unlinkButton = linkedQuick ? `<button class="link-button" type="button" data-quick-unlink="${escapeHtml(linkedQuick.id)}">Unlink</button>` : "";
+    const matchButton = !linkedQuick && !transaction.split_parent_id && !hasSplit 
+      ? `<button class="link-button" type="button" data-find-quick-match="statement" data-match-id="${escapeHtml(transaction.id)}">Find match</button>` 
+      : "";
+    const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${canEdit ? `<button type="button" class="transaction-menu-item transaction-edit-button" data-action="toggle-transaction-classification" data-transaction-id="${escapeHtml(transaction.id)}">Edit</button>` : ""}<button type="button" class="transaction-menu-item" data-transaction-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
     const linkedInfo = linkedQuick
-      ? `${isCredit ? sensitiveIncome(linkedDetails) : escapeHtml(linkedDetails)} <button class="link-button" type="button" data-quick-unlink="${escapeHtml(linkedQuick.id)}">Unlink</button>`
-      : transaction.split_parent_id || hasSplit ? "—"
-        : `<button class="link-button" type="button" data-find-quick-match="statement" data-match-id="${escapeHtml(transaction.id)}">Find match</button>`;
-    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? sensitiveIncome(displayDescription) : escapeHtml(displayDescription)}</strong><span class="table-secondary">${isCredit ? sensitiveIncome(transaction.account_label || "") : escapeHtml(transaction.account_label)}${transaction.split_parent_id ? " · Bill split allocation" : hasSplit ? " · Split payment" : ""}</span>${duplicateNotice}${fullDescription}</td><td><div class="transaction-classification"><div class="transaction-classification-display">${classification}</div>${editButton}${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${transaction.split_parent_id || hasSplit ? "" : editor}</div></td><td>${linkedInfo}</td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? sensitiveIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+      ? `${isCredit ? sensitiveIncome(linkedDetails) : escapeHtml(linkedDetails)} ${unlinkButton} ${actionsMenu}`
+      : transaction.split_parent_id || hasSplit ? `—`
+        : `${matchButton} ${actionsMenu}`;
+    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? sensitiveIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}</td><td><div class="transaction-classification"><div class="transaction-classification-display">${classification}</div>${canEdit ? editor : ""}</div></td><td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? sensitiveIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
   });
-  return dataTable(["DATE", "DESCRIPTION / ACCOUNT", "CATEGORY / TRANSFER", "QUICK ADD", "AMOUNT"], rows, "Upload a statement to see transactions here.");
+  return dataTable(["DATE", "DESCRIPTION", "ACCOUNT", "CATEGORY", "ACTIONS", "AMOUNT"], rows, "Upload a statement to see transactions here.");
 }
 
 function renderQuickMatchSuggestions(transactions) {
@@ -540,16 +558,24 @@ function transactionAccountLabel(transaction) {
   return String(transaction.account_label || "").trim() || "Unassigned";
 }
 
-function renderTransactionAccountTabs(transactions, accountLabels) {
+function renderTransactionAccountTabs(transactions, accountLabels, linkedQuickEntries = new Map()) {
   const counts = new Map();
+  let quickAddCount = 0;
   for (const transaction of transactions) {
-    const label = transactionAccountLabel(transaction);
-    counts.set(label, (counts.get(label) || 0) + 1);
+    if (transaction.source === "quick" && !linkedQuickEntries.has(transaction.id)) {
+      quickAddCount++;
+    } else {
+      const label = transactionAccountLabel(transaction);
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
   }
   const tabs = [
     { label: "All accounts", value: "", count: transactions.length },
     ...accountLabels.map((label) => ({ label, value: label, count: counts.get(label) || 0 }))
   ];
+  if (quickAddCount > 0 || transactions.some((t) => t.source === "quick")) {
+    tabs.push({ label: "Quick Add", value: "quick", count: quickAddCount });
+  }
   return `<div class="transaction-account-tabs" role="group" aria-label="Filter transaction history by account">
     ${tabs.map(({ label, value, count }) => `<button class="transaction-account-tab" type="button" data-transaction-account="${escapeHtml(value)}" aria-pressed="${String((selectedTransactionAccount || "") === value)}">${escapeHtml(label)}<span>${count}</span></button>`).join("")}
   </div>`;
@@ -558,7 +584,7 @@ function renderTransactionAccountTabs(transactions, accountLabels) {
 export function renderTransactions({ data, demo }) {
   if (demo) {
     transactionWorkspaceData = null;
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Upload statements in your private workspace to review and categorize transactions." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Upload statements in your private workspace to review and categorize transactions." })}
       <section class="card"><h2>Sample transaction features</h2><p class="subheading">This is a read-only illustration. Sign in to upload a supported bank statement or add transactions. Statement files are processed on this device and aren't stored.</p>
         <div class="demo-feature-grid">
           <article class="demo-feature"><h3>Quick Add</h3><p>Record an expense, income, investment, protection payment, or liability payment.</p></article>
@@ -580,11 +606,11 @@ export function renderTransactions({ data, demo }) {
 
   transactionWorkspaceData = data;
   if (data.transactionsAvailable === false) {
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Statement imports require the Finance Hub database migrations." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Statement imports require the Finance Hub database migrations." })}
       <section class="card"><h2>Finish database setup</h2><p class="subheading">Your other financial data is available, but statement imports are disabled until Supabase creates the bank transactions table. In the repository terminal, run <code>npm run supabase:push</code>, then reload this page.</p></section>`;
   }
   if (data.transactionClassificationsAvailable === false) {
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Transaction classification is being upgraded." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Transaction classification is being upgraded." })}
       <section class="card"><h2>Finish database setup</h2><p class="subheading">Apply the latest Supabase migrations to enable Expense, Protection, Investment, EMI Transaction, and Irrelevant classifications. In the repository terminal, run <code>npm run supabase:push</code>, then reload this page.</p></section>`;
   }
 
@@ -606,12 +632,23 @@ export function renderTransactions({ data, demo }) {
   const statementIds = new Set(filtered.filter((transaction) => transaction.source !== "quick").map((transaction) => transaction.id));
   const linkedQuickEntries = new Map(filtered.filter((transaction) => transaction.source === "quick"
     && statementIds.has(transaction.statement_transaction_id)).map((transaction) => [transaction.statement_transaction_id, transaction]));
-  const displayTransactions = filtered.filter((transaction) => transaction.source !== "quick"
+  
+  // Separate Quick Add transactions that don't have a matched statement
+  const unmatchedQuickTransactions = filtered.filter((transaction) => transaction.source === "quick"
+    && !linkedQuickEntries.has(transaction.id));
+  
+  // Bank statement transactions (excluding linked quick entries)
+  const bankTransactions = filtered.filter((transaction) => transaction.source !== "quick"
     || !linkedQuickEntries.has(transaction.statement_transaction_id));
-  const possibleDuplicates = findPossibleDuplicateStatements(displayTransactions, splitAllocations);
+  
+  // All displayable transactions (bank + unmatched quick)
+  const displayTransactions = [...bankTransactions, ...unmatchedQuickTransactions];
+  
+  const possibleDuplicates = findPossibleDuplicateStatements(bankTransactions, splitAllocations);
   const irrelevantTransactions = displayTransactions.filter((transaction) => getTransactionClassification(transaction) === "irrelevant");
-  const classifiedTransactions = displayTransactions.filter((transaction) => getTransactionClassification(transaction) !== "irrelevant");
-  const accountLabels = [...new Set(displayTransactions.map(transactionAccountLabel))]
+  const toReviewTransactions = unmatchedQuickTransactions.filter((transaction) => getTransactionClassification(transaction) !== "irrelevant");
+  const allAccountsTransactions = bankTransactions.filter((transaction) => getTransactionClassification(transaction) !== "irrelevant");
+  const accountLabels = [...new Set(bankTransactions.map(transactionAccountLabel))]
     .sort((left, right) => left.localeCompare(right, "en-IN", { sensitivity: "base" }));
   if (selectedTransactionAccount && !accountLabels.includes(selectedTransactionAccount)) {
     selectedTransactionAccount = null;
@@ -639,87 +676,251 @@ export function renderTransactions({ data, demo }) {
     : reserve?.status === "warning" ? "Approaching salary buffer" : "";
   const expenseLabel = expenseWarning ? ` aria-label="${money(expenses)}. ${expenseWarning} for ${monthLabel(reserveMonth)}."` : "";
   const expensesValue = `<span class="expense-amount expense-amount--${reserve?.status || "unknown"}"${expenseLabel}>${money(expenses)}</span>`;
+  const pendingAmount = selectedMonth === "all" ? net : net;
 
-  return `<div class="page-heading"><div><p class="eyebrow">Monthly spending</p><h1>Expenses</h1><p class="subheading">Ignored activity stays in your history but is excluded from spending and cash-flow totals. Link EMIs to a loan, deposits, market holdings, EPF, or NPS to investments, or insurance premiums to Protection so they stay separate from expenses.</p></div>${monthPicker}</div>
-    <button class="secondary-button" type="button" data-quick-add>+ Quick Add Transaction</button>
-    ${renderQuickMatchSuggestions(allTransactions)}
+  return `<div class="activity-page">
     ${renderUploadForm()}
-    <section class="card">
-      <h2>Saved category privacy</h2>
-      <p class="subheading">Category memory is stored only in this browser as SHA-256 merchant fingerprints. Hashing is not encryption, and the memory is accessible to scripts running on this site. It does not contain statement files or full transaction descriptions.</p>
-      <button class="secondary-button" type="button" data-action="clear-category-memory">Clear saved categories</button>
-    </section>
-    <div class="metrics-row metrics-six">
-      ${metricCard("Income", sensitiveIncome(money(income), "₹ ••••••"), "Includes salary allocated to this period")}
-      ${metricCard("Expenses", expensesValue, "Excludes Irrelevant and loan EMIs")}
-      ${metricCard("Loan payments", money(loanPayments), "Recorded payments; ₹0 means none recorded", renderMetricBreakdown(breakdowns.loans, "No loans or payments recorded.", "Loan payments breakdown"))}
-      ${metricCard("Investment contributions", money(investmentContributions), "Deposits, market holdings, EPF, and NPS", renderMetricBreakdown(breakdowns.investments, "No contributions recorded.", "Investment contributions breakdown"))}
-      ${metricCard("Protection premiums", money(protectionPremiums), "By protection type, not individual policy", renderMetricBreakdown(breakdowns.protections, "No premiums recorded.", "Protection premiums breakdown"))}
-      ${metricCard(selectedMonth === "all" ? "Pending amount · all months" : "Pending amount for the month", sensitiveIncome(money(net), "₹ ••••••"), "Income minus recorded outflows; excludes Irrelevant")}
-    </div>
-    <section class="card salary-reserve">${sectionTitle(`Salary safety reserve · ${monthLabel(reserveMonth)}`)}
-      <p data-income-revealed${visibility.revealed} class="subheading">Keep 10% of credited salary as a target. Yellow starts at 80% and red at 90%. Based on recorded outflows across all accounts, including loans, investments, protection and future-dated entries; other income is excluded.${selectedMonth === "all" ? " With All months selected, the reserve uses the current month only." : ""} This does not check your balance or move or block money.</p>
-      <div data-income-locked${visibility.locked}>${expenseWarning ? `<strong>${expenseWarning}.</strong> ` : ""}Unlock income to view reserve amounts. ${incomePrivacyButton()}</div>
-      <div data-income-revealed${visibility.revealed} class="salary-reserve-status salary-reserve--${reserve?.status || "unknown"}" id="salary-reserve-status">
-        <strong>${sensitiveIncome(reserveMessage)}</strong>
-        ${reserve ? `<p>${sensitiveIncome(`${preciseMoney(reserve.remaining)} remaining before your 10% safety buffer`)}</p>
-          <p>${sensitiveIncome(`Recorded outflows: ${preciseMoney(reserve.spent)} · Buffer target: ${preciseMoney(reserve.reserve)}`)}</p>` : ""}
+    <div class="activity-header">
+      <div>
+        <p class="eyebrow">Monthly activity</p>
+        <h1>Activity</h1>
       </div>
-    </section>
-    <section class="card">${sectionTitle(`Outflow by category${selectedMonth === "all" ? "" : ` · ${monthLabel(selectedMonth)}`}`)}${renderCategorySummary(filtered)}</section>
-    <section class="card">${sectionTitle(
-      `Transactions${selectedMonth === "all" ? "" : ` · ${monthLabel(selectedMonth)}`}`,
-      `<button class="danger-button" type="button" data-action="delete-all-transactions" data-record-count="${allTransactions.length}">Delete all transactions</button>`
-    )}${displayTransactions.some((transaction) => transaction.direction === "debit" && possibleDuplicates.has(transaction.id)) ? '<p class="transaction-duplicate-help">Possible duplicates may be separate payments. Compare full descriptions and references. If confirmed, use Edit → Irrelevant → Save to exclude one from totals without deleting it. This replaces its classification and removes any linked loan or investment effects.</p>' : ""}${renderTransactionAccountTabs(displayTransactions, accountLabels)}${renderTransactionsTable(
-      classifiedTransactions,
-      data.liabilities || [],
-      data.accounts || [],
-      data.holdings || [],
-      data.retirementAccounts || [],
-      data.goals || [],
-      data.investmentRetirementAvailable === true,
-      selectedTransactionAccount,
-      data.incomeCategoriesAvailable !== false,
-      linkedQuickEntries,
-      splitAllocations,
-      possibleDuplicates
-    )}</section>
-    <section class="card irrelevant-transactions-card">${sectionTitle(`Irrelevant transactions${selectedMonth === "all" ? "" : ` · ${monthLabel(selectedMonth)}`}`)}${renderTransactionsTable(
-      irrelevantTransactions,
-      data.liabilities || [],
-      data.accounts || [],
-      data.holdings || [],
-      data.retirementAccounts || [],
-      data.goals || [],
-      data.investmentRetirementAvailable === true,
-      selectedTransactionAccount,
-      data.incomeCategoriesAvailable !== false,
-      linkedQuickEntries,
-      splitAllocations,
-      possibleDuplicates
-    )}</section>`;
+      <div class="month-selector-wrapper">
+        ${monthPicker}
+      </div>
+    </div>
+
+    <div class="activity-container">
+      <div class="activity-main">
+        <div class="summary-cards">
+          ${metricCard("Income", sensitiveIncome(money(income), "₹ ••••••"), "", "", "💰")}
+          ${metricCard("Expenses", money(expenses), "", "", "💳")}
+          ${metricCard("Loan payments", money(loanPayments), "", "", "🏦")}
+          ${metricCard("Pending amount", sensitiveIncome(money(pendingAmount), "₹ ••••••"), "", "", "⏳")}
+        </div>
+
+        <div class="activity-tabs-wrapper transaction-tabs-container">
+          <button class="activity-tab active" data-transaction-tab="classified">To review <span class="badge">${toReviewTransactions.length}</span></button>
+          <button class="activity-tab" data-transaction-tab="all">All accounts</button>
+          <button class="activity-tab" data-transaction-tab="irrelevant">Excluded</button>
+        </div>
+
+        <div class="search-filter-row">
+          <div class="search-wrapper">
+            <input type="text" class="search-input" placeholder="Search transactions, merchants, categories…" aria-label="Search transactions">
+          </div>
+          <div class="filter-actions">
+            <button class="filter-button" type="button" data-action="filter-transactions">
+              Filter
+              <span class="chevron">›</span>
+            </button>
+            <button class="danger-button" type="button" data-action="delete-all-transactions" data-record-count="${displayTransactions.length}" aria-label="Delete all transactions">Delete all transactions</button>
+          </div>
+        </div>
+
+        <div class="transactions-table-wrapper">
+          <div class="tab-content" data-transaction-tab-content="classified" style="display: block;">
+            ${renderTransactionsTable(
+              toReviewTransactions,
+              data.liabilities || [],
+              data.accounts || [],
+              data.holdings || [],
+              data.retirementAccounts || [],
+              data.goals || [],
+              data.investmentRetirementAvailable === true,
+              selectedTransactionAccount,
+              data.incomeCategoriesAvailable !== false,
+              linkedQuickEntries,
+              splitAllocations,
+              possibleDuplicates
+            )}
+          </div>
+          <div class="tab-content" data-transaction-tab-content="all" style="display: none;">
+            ${renderTransactionsTable(
+              allAccountsTransactions,
+              data.liabilities || [],
+              data.accounts || [],
+              data.holdings || [],
+              data.retirementAccounts || [],
+              data.goals || [],
+              data.investmentRetirementAvailable === true,
+              selectedTransactionAccount,
+              data.incomeCategoriesAvailable !== false,
+              linkedQuickEntries,
+              splitAllocations,
+              possibleDuplicates
+            )}
+          </div>
+          <div class="tab-content" data-transaction-tab-content="irrelevant" style="display: none;">
+            ${irrelevantTransactions.length > 0 ? renderTransactionsTable(
+              irrelevantTransactions,
+              data.liabilities || [],
+              data.accounts || [],
+              data.holdings || [],
+              data.retirementAccounts || [],
+              data.goals || [],
+              data.investmentRetirementAvailable === true,
+              selectedTransactionAccount,
+              data.incomeCategoriesAvailable !== false,
+              linkedQuickEntries,
+              splitAllocations,
+              possibleDuplicates,
+              true
+            ) : '<p class="subheading">No excluded transactions.</p>'}
+          </div>
+        </div>
+      </div>
+
+      <div class="activity-sidebar">
+        <div class="sidebar-card upload-card">
+          <div class="upload-icon">📤</div>
+          <h3>Upload bank statement</h3>
+          <p>Get better insights & auto-categorise transactions.</p>
+          <button type="button" data-action="open-upload" class="sidebar-action">›</button>
+        </div>
+
+        <div class="sidebar-card">
+          <h3>Loan payments</h3>
+          <div class="sidebar-items">
+            ${data.liabilities && data.liabilities.length > 0 ? data.liabilities.map(liability => `
+              <div class="sidebar-item">
+                <div class="item-icon">🏦</div>
+                <div class="item-content">
+                  <strong>${escapeHtml(liability.name)}</strong>
+                  <span>₹${money(liability.amount || 0)}</span>
+                </div>
+                <button class="item-action">›</button>
+              </div>
+            `).join('') : '<p class="sidebar-empty">No loans recorded</p>'}
+          </div>
+        </div>
+
+        <div class="sidebar-card">
+          <h3>Investments</h3>
+          <div class="sidebar-items">
+            ${data.holdings && data.holdings.length > 0 ? data.holdings.map(holding => `
+              <div class="sidebar-item">
+                <div class="item-icon">📈</div>
+                <div class="item-content">
+                  <strong>${escapeHtml(formatInvestmentName(holding.name))}</strong>
+                  <span>₹${money(holding.current_value || 0)}</span>
+                </div>
+                <button class="item-action">›</button>
+              </div>
+            `).join('') : '<p class="sidebar-empty">No investments recorded</p>'}
+          </div>
+        </div>
+
+        <div class="sidebar-card">
+          <h3>Protection</h3>
+          <div class="sidebar-items">
+            ${data.protection && data.protection.length > 0 ? data.protection.map(policy => `
+              <div class="sidebar-item">
+                <div class="item-icon">🛡️</div>
+                <div class="item-content">
+                  <strong>${escapeHtml(policy.name)}</strong>
+                  <span>₹${money(policy.amount || 0)}/month</span>
+                </div>
+                <button class="item-action">›</button>
+              </div>
+            `).join('') : '<p class="sidebar-empty">No protection recorded</p>'}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
 }
 
 export function getTransactionWorkspaceData() {
   return transactionWorkspaceData;
 }
 
-export function renderStatementImportResult({ scanned, inserted, duplicates, duplicateTransactions = [], reviewQuickMatches = false }) {
-  const rows = duplicateTransactions.map((transaction) => {
+export function renderStatementImportResult({ scanned, inserted, duplicates, duplicateTransactions = [], duplicatePairs = [], reviewQuickMatches = false }) {
+  // If we have duplicate pairs with matching data, show detailed pairs
+  if (duplicatePairs && duplicatePairs.length > 0) {
+    const pairsHtml = duplicatePairs.map((pair, idx) => {
+      const bankTx = pair.bankTransaction;
+      const matches = pair.matchingQuickTransactions || [];
+      const topMatch = matches.length > 0 ? matches[0] : null;
+      const confidence = topMatch ? Math.round(topMatch.confidence * 100) : 0;
+      const isCredit = bankTx.direction === "credit";
+      
+      const matchesHtml = matches.slice(0, 3).map((match, mIdx) => {
+        const matchConfidence = Math.round(match.confidence * 100);
+        return `
+          <div class="match-option" style="margin-top: 10px; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+            <label style="display: flex; align-items: start;">
+              <input type="radio" name="pair-${idx}-quick" value="${match.quick.id}" class="pair-quick-selector" ${mIdx === 0 ? 'checked' : ''} style="margin-right: 8px; margin-top: 2px;" />
+              <div style="flex: 1;">
+                <strong>Quick Add Match</strong> (${matchConfidence}%)<br/>
+                <small>Date: ${match.quick.transaction_date} | Amount: ${money(match.quick.amount)} | Note: ${escapeHtml(match.quick.note || '(no note)')}</small>
+              </div>
+            </label>
+          </div>
+        `;
+      }).join('');
+      
+      return `
+        <div class="duplicate-pair" data-pair-id="${idx}" style="margin-bottom: 15px; padding: 12px; border: 1px solid #ccc; border-radius: 6px; background: #f9f9f9;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <strong style="font-size: 16px;">${escapeHtml(bankTx.description)}</strong>
+            ${confidence > 0 ? `<span style="background: #e3f2fd; color: #1976d2; padding: 4px 8px; border-radius: 3px; font-size: 12px; font-weight: bold;">${confidence}% Match</span>` : ''}
+          </div>
+          
+          <div style="margin-bottom: 10px;">
+            <strong style="display: block; margin-bottom: 5px;">Bank Statement Entry</strong>
+            <label style="display: flex; align-items: start;">
+              <input type="radio" name="pair-${idx}-source" value="bank" class="pair-selector" checked style="margin-right: 8px; margin-top: 2px;" />
+              <div>
+                ${isCredit ? sensitiveIncome(bankTx.transaction_date) : escapeHtml(bankTx.transaction_date)} · ${isCredit ? sensitiveIncome(bankTx.description) : escapeHtml(bankTx.description)} · ${bankTx.direction === 'credit' ? '+' : '−'}${money(bankTx.amount)}
+              </div>
+            </label>
+          </div>
+          
+          ${matches.length > 0 ? `
+            <div>
+              <strong style="display: block; margin-bottom: 5px;">Quick Add Matches Found:</strong>
+              ${matchesHtml}
+            </div>
+          ` : `
+            <div style="padding: 8px; background: #fff3cd; border-radius: 4px; color: #856404;">
+              <small>No matching Quick Add transactions found</small>
+            </div>
+          `}
+        </div>
+      `;
+    }).join('');
+    
+    return `<div class="statement-preview-form">
+      <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>Review ${duplicates > 1 ? 'duplicate pairs' : 'duplicate pair'}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
+      <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; found ${duplicates} duplicate(s).</p>
+      <p class="statement-upload-note">Select which entry to keep as primary. Unselected duplicates will be marked for review.</p>
+      <div style="max-height: 400px; overflow-y: auto; margin: 15px 0;">
+        ${pairsHtml}
+      </div>
+      <div class="statement-preview-footer"><button class="primary-button" type="button" data-statement-action="confirm-duplicates">Confirm Selection</button><button class="secondary-button" type="button" data-statement-action="close">Cancel</button></div>
+    </div>`;
+  }
+  
+  // Fallback to original behavior for simple duplicates
+  const rows = duplicateTransactions.map((transaction, index) => {
     const isCredit = transaction.direction === "credit";
+    const primaryChecked = index === 0 ? ' checked' : '';
     return `<tr>
+      <td><input type="radio" name="duplicate-primary-${index}" value="bank" class="duplicate-selector"${primaryChecked}></td>
       <td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td>
       <td>${isCredit ? sensitiveIncome(transaction.description) : escapeHtml(transaction.description)}</td>
       <td>${isCredit ? "Credit" : "Debit"}</td>
       <td>${isCredit ? sensitiveIncome(money(transaction.amount), "₹ ••••••") : money(transaction.amount)}</td>
+      <td><span class="badge">Bank statement</span></td>
     </tr>`;
   });
   return `<div class="statement-preview-form">
-    <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>${duplicates ? "Skipped duplicates" : "Statement imported"}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
-    <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicates.</p>
-    ${reviewQuickMatches ? '<p class="statement-upload-note">Check Expenses for possible Quick Add matches after closing this report.</p>' : ""}
-    ${duplicates ? `<p class="statement-upload-note">These transactions were already present and were not added again.</p>
-    <div class="statement-preview-table">${dataTable(["DATE", "DESCRIPTION", "TYPE", "AMOUNT"], rows, "No duplicates found.")}</div>` : ""}
+    <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>${duplicates ? "Review duplicates" : "Statement imported"}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
+    <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; found ${duplicates} duplicate(s).</p>
+    ${reviewQuickMatches ? '<p class="statement-upload-note">Check Expenses for Quick Add matches that need to be reviewed.</p>' : ""}
+    ${duplicates ? `<p class="statement-upload-note">These transactions match existing entries. Select which entry to keep as the primary record:</p>
+    <div class="statement-preview-table"><table><thead><tr><th>Keep</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>SOURCE</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>` : ""}
     <div class="statement-preview-footer"><button class="primary-button" type="button" data-statement-action="close">Done</button></div>
   </div>`;
 }
@@ -780,7 +981,7 @@ export function renderStatementPreview({
       <td>${isCredit ? sensitiveIncome(row.description) : escapeHtml(row.description)}${row.reference ? `<span class="table-secondary">${isCredit ? sensitiveIncome(row.reference) : escapeHtml(row.reference)}</span>` : ""}</td>
       <td>${row.direction === "debit" ? "Debit" : "Credit"}</td>
       <td>${isCredit ? sensitiveIncome(money(row.amount), "₹ ••••••") : money(row.amount)}</td>
-      <td>${isCredit ? `<div data-income-revealed${visibility.revealed}>${classificationControls}</div><span data-income-locked${visibility.locked}>Sensitive Data Hidden ${incomePrivacyButton()}</span>` : classificationControls}${isCreditBill(row) ? '<span class="table-secondary">Credit-card bill detected. Default: Irrelevant, excluded from totals. After saving, use Split under Irrelevant transactions to allocate it later.</span>' : ""}</td>
+      <td>${isCredit ? `<div data-income-revealed>${classificationControls}</div>` : classificationControls}${isCreditBill(row) ? '<span class="table-secondary">Credit-card bill detected. Default: Irrelevant, excluded from totals. After saving, use Split under Irrelevant transactions to allocate it later.</span>' : ""}</td>
     </tr>`;
   });
   return `<form class="statement-preview-form" id="statement-preview-form">

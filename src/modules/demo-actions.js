@@ -2,7 +2,7 @@ import { dataTable, escapeHtml, money } from "../components/finance-ui.js";
 import { parseCsvStatement } from "../lib/statement-parser.js";
 import { parseEpfPassbookText } from "../lib/epf-passbook.js";
 import { isCreditBill, markCreditBillForImport, validateBillSplit } from "../models/credit-bill-split.js";
-import { calculateSalaryReserve, expenseCategories, incomeCategories, protectionCategories, summarizeTransactions } from "../models/finance.js";
+import { calculateSalaryReserve, expenseCategories, incomeCategories, irrelevantCategories, protectionCategories, summarizeTransactions } from "../models/finance.js";
 import { asQuickTransaction, buildQuickTransaction, localDate } from "../models/quick-transaction.js";
 import { applyLinkedSalaryBudget, suggestQuickStatementMatches } from "../models/quick-statement-matching.js";
 
@@ -209,8 +209,8 @@ export function saveDemoSplit(allocations) {
   const bill = state.transactions.find(isCreditBill);
   if (!bill) throw new Error("Load the sample statement first.");
   const allowed = new Set([
-    ...expenseCategories.filter((item) => item.value !== "ignore").map((item) => `expense:${item.value}`),
-    "irrelevant:ignore",
+    ...expenseCategories.map((item) => `expense:${item.value}`),
+    ...irrelevantCategories.map((item) => `irrelevant:${item.value}`),
     ...protectionCategories.map((item) => `protection:${item.value}`),
     ...(state.loan ? ["emi:sample-phone"] : []),
     ...(state.deposits ? ["investment_account:sample-rd", "investment_account:sample-fd"] : [])
@@ -228,11 +228,11 @@ function actionButton(action, label) {
 
 function splitChoices(selected = "", includeIrrelevant = false) {
   const groups = [
-    ["Expense", expenseCategories.filter((item) => includeIrrelevant || item.value !== "ignore").map((item) => [`expense:${item.value}`, item.value === "ignore" ? "Irrelevant" : item.label])],
+    ["Expense", expenseCategories.map((item) => [`expense:${item.value}`, item.label])],
     ["Protection", protectionCategories.map((item) => [`protection:${item.value}`, item.label])],
     ["EMI", state.loan ? [["emi:sample-phone", state.loan.name]] : []],
     ["Investment", state.deposits ? [["investment_account:sample-rd", "Sample RD"], ["investment_account:sample-fd", "Sample FD"]] : []],
-    ...(!includeIrrelevant ? [["Other", [["irrelevant:ignore", "Irrelevant"]]]] : [])
+    ["Irrelevant", irrelevantCategories.map((item) => [`irrelevant:${item.value}`, item.label])]
   ];
   return `<option value="">Choose category</option>${groups.filter(([, items]) => items.length).map(([label, items]) =>
     `<optgroup label="${escapeHtml(label)}">${items.map(([value, name]) =>

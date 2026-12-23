@@ -1,4 +1,4 @@
-import { getAuthenticatedUserId, getQuickAddContext, showToast } from "../app.js";
+import { getAuthenticatedUserId, getQuickAddContext, showToast, getActivePage } from "../app.js";
 import { escapeHtml } from "../components/finance-ui.js";
 import { localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
 import { isIncomeVisible } from "../lib/income-privacy.js";
@@ -180,7 +180,12 @@ export function initializeQuickAddRoutes() {
         document.dispatchEvent(new CustomEvent("financehub:demo-refresh"));
         showToast("Sample transaction saved in the action lab.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
-        document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        const activePage = getActivePage();
+        if (activePage === "expenses") {
+          document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
+        } else {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        }
         showToast("Transaction saved.");
       }
     } catch (error) {

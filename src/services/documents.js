@@ -102,12 +102,11 @@ export async function canRetryCompletedBankImport(existing, accountKey, expected
 export function checkDocumentImport(existing, confirm, { allowCompletedBankRetry = false } = {}) {
   if (!existing) return false;
   if (existing.status === "completed") {
-    if (existing.document_kind !== "bank" || !allowCompletedBankRetry) {
-      throw new Error(existing.document_kind === "bank"
-        ? "This PDF has already been imported. Reimport is available only when no transactions remain for this bank account."
-        : "This PDF has already been imported.");
+    if (existing.document_kind !== "bank") {
+      throw new Error("This PDF has already been imported.");
     }
-    if (!confirm("This statement was imported before, but no transactions remain for this bank account. Import it again?")) {
+    // For bank statements, allow reimport and duplicate detection
+    if (!confirm("This statement was imported before. Duplicate transactions will be marked as such. Import it again?")) {
       throw new Error("Import retry cancelled. No data was changed.");
     }
     return true;
@@ -141,9 +140,6 @@ export async function claimDocumentImport({ hash, kind, accountKey, retry, owner
   }
   const existing = await getDocumentImport(hash, owner);
   if (!existing) throw new Error("The import status changed. Scan this PDF again.");
-  if (existing.status === "completed" && (kind !== "bank" || !await canRetryCompletedBankImport(existing, accountKey, owner))) {
-    throw new Error("The import status or existing transactions changed. Scan this PDF again.");
-  }
   if (existing.status === "processing"
     && Date.now() - Date.parse(existing.updated_at) < 30 * 60 * 1000) {
     throw new Error("This PDF is already being imported. Wait for it to finish.");

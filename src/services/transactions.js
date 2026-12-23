@@ -5,6 +5,7 @@ import { isIncomeCategory, isProtectionCategory } from "../models/finance.js";
 import { asQuickTransaction, buildQuickTransaction } from "../models/quick-transaction.js";
 import { applyLinkedSalaryBudget } from "../models/quick-statement-matching.js";
 import { validateBillSplit } from "../models/credit-bill-split.js";
+import { findMatchingQuickTransactions, determineReconciliationAction } from "../lib/transaction-matching.js";
 
 function isMissingColumn(error, column) {
   const message = String(error?.message || "").toLowerCase();
@@ -279,6 +280,7 @@ export async function importBankTransactions({ accountId, accountLabel, transact
 
   let inserted = 0;
   const insertedKeys = new Set();
+  const insertedRecords = [];
   for (let offset = 0; offset < records.length; offset += 250) {
     const { data, error } = await client
       .from("bank_transactions")
@@ -286,18 +288,66 @@ export async function importBankTransactions({ accountId, accountLabel, transact
         onConflict: "user_id,dedupe_key",
         ignoreDuplicates: true
       })
-      .select("dedupe_key");
+      .select("dedupe_key, id");
     if (error) throw error;
     if (!Array.isArray(data)) throw new Error("Could not verify which transactions were imported.");
     inserted += data.length;
-    for (const row of data) insertedKeys.add(row.dedupe_key);
+    for (const row of data) {
+      insertedKeys.add(row.dedupe_key);
+      const recordIndex = records.findIndex((r) => r.dedupe_key === row.dedupe_key);
+      if (recordIndex >= 0) {
+        insertedRecords.push({ ...records[recordIndex], id: row.id });
+      }
+    }
+  }
+
+  const duplicateRecords = records.filter((record) => !insertedKeys.has(record.dedupe_key));
+  
+  // Get duplicate transaction IDs from database
+  const duplicateIds = [];
+  const duplicatePairs = [];
+  
+  if (duplicateRecords.length > 0) {
+    const { data: dbDuplicates, error: dbError } = await client
+      .from("bank_transactions")
+      .select("id, dedupe_key, amount, transaction_date, description, direction, reference")
+      .eq("user_id", ownerId)
+      .in("dedupe_key", duplicateRecords.map((r) => r.dedupe_key));
+    
+    if (!dbError && Array.isArray(dbDuplicates)) {
+      for (const dup of dbDuplicates) {
+        duplicateIds.push(dup.id);
+      }
+      
+      // Fetch unmatched quick transactions
+      const { data: unmatchedQuick, error: quickError } = await client
+        .from("quick_transactions")
+        .select("*")
+        .eq("user_id", ownerId)
+        .is("statement_transaction_id", null);
+      
+      if (!quickError && Array.isArray(unmatchedQuick)) {
+        // Apply matching algorithm for each duplicate
+        for (const dupBankTx of dbDuplicates) {
+          const matches = findMatchingQuickTransactions(dupBankTx, unmatchedQuick);
+          const action = determineReconciliationAction(dupBankTx, matches);
+          
+          duplicatePairs.push({
+            bankTransaction: dupBankTx,
+            matchingQuickTransactions: matches,
+            recommendedAction: action
+          });
+        }
+      }
+    }
   }
 
   return {
     inserted,
     duplicates: records.length - inserted,
-    duplicateTransactions: records.filter((record) => !insertedKeys.has(record.dedupe_key))
-      .map(({ transaction_date, description, direction, amount }) => ({ transaction_date, description, direction, amount }))
+    duplicateTransactions: duplicateRecords.map(({ transaction_date, description, direction, amount }) => ({ transaction_date, description, direction, amount })),
+    duplicateIds,
+    duplicatePairs
   };
 }
 

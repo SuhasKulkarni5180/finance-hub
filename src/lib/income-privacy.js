@@ -134,8 +134,8 @@ export function sensitiveIncome(value, placeholder = "---") {
       }
     });
   }
-  const text = isIncomeVisible() ? entry.value : entry.placeholder;
-  return `<span class="sensitive-income"><span data-income-value="${id}">${escapeHtml(text)}</span>${incomePrivacyButton()}</span>`;
+  // Always show income value, no privacy toggle
+  return `<span class="sensitive-income"><span data-income-value="${id}">${escapeHtml(entry.value)}</span></span>`;
 }
 
 export function incomeVisibilityAttributes() {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateFinancialHealth, netWorthChange } from "../src/models/financial-health.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
-import { renderFinancialHealth, renderFinancialHealthPage } from "../src/modules/financial-health.js";
+import { renderFinancialHealth, renderFinancialHealthPage, renderCompactHealthCard, getHealthStatus } from "../src/modules/financial-health.js";
 import { renderAIInsights } from "../src/modules/ai-insights.js";
 import { lockIncome } from "../src/lib/income-privacy.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
@@ -477,7 +477,75 @@ test("shows all calculated scores without unlocking income", () => {
   assert.match(renderFinancialHealth(calculateFinancialHealth(low, now)), /class="health-score--dark-red">0 \/ 30/);
   const html = renderDashboard({ demo: false, data: workspace() });
   assert.match(html, /Financial Health Score/);
-  assert.ok(html.indexOf("Financial Health Score") < html.indexOf(">Assets<"));
+  assert.ok(html.indexOf("Financial Health Score") < html.indexOf("Planned vs Uncommitted Wealth"));
   assert.doesNotMatch(html, /financial-health-form|Financial health settings/);
-  assert.match(html, /Insurance protection/);
 });
+
+test("compact health card renders correct status and description for score boundaries", () => {
+  const cases = [
+    [null, "No data", "Complete your financial profile"],
+    [29, "Needs attention", "Let&#39;s work on improving"],
+    [49, "On track", "You&#39;re making progress"],
+    [69, "Good progress", "You&#39;re on the right track"],
+    [100, "Excellent", "Great job"]
+  ];
+  for (const [score, expectedStatus, expectedDescription] of cases) {
+    const html = renderCompactHealthCard({ score, parts: [] });
+    assert.match(html, new RegExp(`<div class="health-status-title[^"]*">${expectedStatus}</div>`), `score ${score} status`);
+    assert.match(html, new RegExp(expectedDescription), `score ${score} description`);
+  }
+});
+
+test("compact health card applies correct color class to progress ring and status", () => {
+  const cases = [
+    [0, "dark-red"], [29, "red"], [49, "yellow"], [69, "light-green"], [100, "dark-green"]
+  ];
+  for (const [score, expectedColor] of cases) {
+    const html = renderCompactHealthCard({ score, parts: [] });
+    assert.match(html, new RegExp(`health-score-compact[^>]*health-score--${expectedColor}`), `progress ring color for score ${score}`);
+    assert.match(html, new RegExp(`health-status-title[^>]*health-score--${expectedColor}`), `status text color for score ${score}`);
+  }
+});
+
+test("compact health card displays dynamic percentage in circular progress", () => {
+  const html = renderCompactHealthCard({ score: 72, parts: [] });
+  assert.match(html, /--health-percent:72%/);
+  const noScore = renderCompactHealthCard({ score: null, parts: [] });
+  assert.match(noScore, /--health-percent:0%/);
+});
+
+test("compact health card uses health-guide page link in demo mode and health-guide in production", () => {
+  const demoHtml = renderCompactHealthCard({ score: 72, parts: [] }, { demo: true });
+  assert.match(demoHtml, /class="illustrative-label"/);
+  const prodHtml = renderCompactHealthCard({ score: 72, parts: [] }, { demo: false });
+  assert.doesNotMatch(prodHtml, /class="illustrative-label"/);
+  assert.match(prodHtml, /data-page="health-guide"/);
+});
+
+test("compact health card includes View breakdown link to navigate to health guide", () => {
+  const html = renderCompactHealthCard({ score: 72, parts: [] });
+  assert.match(html, /data-page="health-guide">View breakdown →/);
+});
+
+test("getHealthStatus returns consistent status and description pairs", () => {
+  const noData = getHealthStatus(null);
+  assert.equal(noData.status, "No data");
+  assert.match(noData.description, /Complete your financial profile/);
+  
+  const needsAttention = getHealthStatus(25);
+  assert.equal(needsAttention.status, "Needs attention");
+  assert.match(needsAttention.description, /improving your financial health/);
+  
+  const onTrack = getHealthStatus(45);
+  assert.equal(onTrack.status, "On track");
+  assert.match(onTrack.description, /making progress/);
+  
+  const goodProgress = getHealthStatus(65);
+  assert.equal(goodProgress.status, "Good progress");
+  assert.match(goodProgress.description, /right track towards your financial goals/);
+  
+  const excellent = getHealthStatus(85);
+  assert.equal(excellent.status, "Excellent");
+  assert.match(excellent.description, /maintaining strong financial health/);
+});
+

@@ -17,15 +17,12 @@ import { completeOnboarding } from "./services/finance.js";
 
 const pages = [
   { id: "overview", label: "Overview" },
-  { id: "expenses", label: "Activity · Expenses" },
+  { id: "expenses", label: "Activity" },
   { id: "wealth", label: "Wealth" },
-  { id: "goals", label: "Financial Goals" },
+  { id: "goals", label: "Goals" },
   { id: "health-guide", label: "Financial Health" },
   { id: "protection", label: "Protection" },
-  { id: "insights", label: "AI Insights" },
-  { id: "investments", label: "Investments" },
-  { id: "retirement", label: "Retirement" },
-  { id: "liabilities", label: "Liabilities" },
+  { id: "insights", label: "Insights" },
   { id: "settings", label: "Settings" },
   { id: "about", label: "About", menuOnly: true },
   { id: "install", label: "Install App", menuOnly: true }
@@ -47,6 +44,14 @@ export function getAuthenticatedUserId() {
 
 export function isDemoMode() {
   return demoMode;
+}
+
+export function getActivePage() {
+  return activePage;
+}
+
+export function getWorkspaceData() {
+  return workspaceData;
 }
 
 export function getQuickAddContext() {
@@ -85,7 +90,6 @@ function renderInstallBanner() {
 }
 
 function renderShell() {
-  document.body.classList.toggle("dark", localStorage.getItem("finance-hub-theme") === "dark");
   const userName = demoMode
     ? "Demo user"
     : workspaceData?.profile?.display_name || currentUser?.user_metadata?.display_name || currentUser?.email || "Personal workspace";
@@ -101,7 +105,7 @@ function renderShell() {
         <div class="profile-row"><div class="avatar" aria-hidden="true">${escapeHtml(initials)}</div><div class="profile-copy"><strong>${escapeHtml(userName)}</strong><span>${demoMode ? "Sample workspace" : "Private workspace"}</span></div><button class="signout" data-action="signout" data-demo="${demoMode}" title="${demoMode ? "Exit demo" : "Sign out"}" aria-label="${demoMode ? "Exit demo" : "Sign out"}">${icons.out}</button></div>
       </aside>
       <section class="main-area">
-        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" checked disabled> Hide income by default</label><label><input type="checkbox" checked disabled> Require re-authentication to view income</label><small>Income stays visible until you hide it or sign out.</small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="retirement">EPF passbook</button></div></details><button class="icon-button theme-toggle" data-action="theme" title="Toggle dark mode" aria-label="Toggle dark mode"></button></div></header>
+        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" checked disabled> Hide income by default</label><label><input type="checkbox" checked disabled> Require re-authentication to view income</label><small>Income stays visible until you hide it or sign out.</small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="retirement">EPF passbook</button></div></details></div></header>
         ${renderInstallBanner()}
         <main class="content" id="main-content">${demoMode ? renderPage() : renderPrivatePage()}</main>
         ${renderGlobalDisclaimer()}
@@ -111,7 +115,6 @@ function renderShell() {
       <dialog class="finance-dialog" id="quick-add-dialog"></dialog>
       ${demoMode ? '<dialog class="finance-dialog" id="demo-split-dialog"></dialog>' : ""}
     </div>`;
-  updateThemeButton();
   updateInstallBanner();
 }
 
@@ -149,16 +152,6 @@ function renderPrivatePage() {
     "health-guide": renderFinancialHealthPage
   };
   return modules[activePage]({ demo: false, data: workspaceData });
-}
-
-function updateThemeButton() {
-  const isDark = document.body.classList.contains("dark");
-  document.querySelectorAll(".theme-toggle").forEach((button) => {
-    button.innerHTML = isDark ? icons.sun : icons.moon;
-    button.title = isDark ? "Switch to light mode" : "Switch to dark mode";
-    button.setAttribute("aria-label", button.title);
-  });
-  document.querySelector('meta[name="theme-color"]').content = isDark ? "#13141c" : "#f5f7fb";
 }
 
 function renderPage() {
@@ -449,11 +442,6 @@ document.addEventListener("click", (event) => {
     sessionStorage.removeItem("finance-hub-demo");
     activePage = "overview";
     showWelcome();
-  } else if (action === "theme") {
-    const dark = !document.body.classList.contains("dark");
-    document.body.classList.toggle("dark", dark);
-    localStorage.setItem("finance-hub-theme", dark ? "dark" : "light");
-    updateThemeButton();
   } else if (action === "connect") {
     if (demoMode) {
       showToast("This is a demo. Connect a broker from your private workspace.");
@@ -490,6 +478,17 @@ document.addEventListener("click", (event) => {
     }));
   } else if (action === "refresh-data") {
     document.dispatchEvent(new CustomEvent("financehub:refresh"));
+  } else if (action === "open-upload") {
+    const uploadDialog = document.querySelector("#upload-form-section");
+    if (uploadDialog) {
+      uploadDialog.showModal();
+      uploadDialog.querySelector("select")?.focus();
+    }
+  } else if (action === "close-upload") {
+    const uploadDialog = document.querySelector("#upload-form-section");
+    if (uploadDialog) {
+      uploadDialog.close();
+    }
   }
 });
 
@@ -1029,43 +1028,6 @@ const AccessibilityEnhancements = {
 };
 
 /**
- * Dark Mode Persistence
- * - Save theme preference
- * - Apply saved preference on load
- * - Support system preference
- */
-const DarkModeManager = {
-  init() {
-    this.loadThemePreference();
-    this.watchSystemPreference();
-  },
-
-  loadThemePreference() {
-    const saved = localStorage.getItem('finance-hub-theme');
-    if (saved) {
-      document.body.classList.toggle('dark', saved === 'dark');
-    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      document.body.classList.add('dark');
-      localStorage.setItem('finance-hub-theme', 'dark');
-    }
-  },
-
-  watchSystemPreference() {
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    mediaQuery.addEventListener('change', (e) => {
-      if (!localStorage.getItem('finance-hub-theme')) {
-        document.body.classList.toggle('dark', e.matches);
-      }
-    });
-  },
-
-  toggle() {
-    const isDark = document.body.classList.toggle('dark');
-    localStorage.setItem('finance-hub-theme', isDark ? 'dark' : 'light');
-  }
-};
-
-/**
  * Initialize all Phase 5 enhancements
  */
 function initializePhase5Enhancements() {
@@ -1074,14 +1036,12 @@ function initializePhase5Enhancements() {
       MobileNavigation.init();
       TouchOptimization.init();
       AccessibilityEnhancements.init();
-      DarkModeManager.init();
       PerformanceMonitor.init();
     });
   } else {
     MobileNavigation.init();
     TouchOptimization.init();
     AccessibilityEnhancements.init();
-    DarkModeManager.init();
     PerformanceMonitor.init();
   }
 }
@@ -1090,5 +1050,5 @@ function initializePhase5Enhancements() {
 initializePhase5Enhancements();
 
 // Export for use in modules
-export { AnimationUtils, MobileNavigation, TouchOptimization, AccessibilityEnhancements, DarkModeManager };
+export { AnimationUtils, MobileNavigation, TouchOptimization, AccessibilityEnhancements };
 

@@ -96,13 +96,8 @@ export function renderSettings({ demo }) {
   return `${pageHeading({ eyebrow: "Your workspace", title: "Settings", description: "Manage privacy, documents and access to your workspace." })}
     <div class="settings-grid">
       <section class="card info-card"><h2>Privacy</h2>
-        <p>Income visibility is a screen-privacy feature, not a separate security boundary. ${demo ? "Income privacy is available in your private workspace." : incomePrivacyButton()}</p>
         <p>Statement category memory is stored in this browser as merchant fingerprints. Hashing is not encryption.</p>
         <button class="secondary-button" type="button" data-action="clear-category-memory">Clear saved categories</button>
-      </section>
-      <section class="card info-card"><h2>Appearance</h2>
-        <p>Switch between the light and dark appearance for this browser.</p>
-        <button class="secondary-button theme-toggle" type="button" data-action="theme" aria-label="Toggle dark mode"></button>
       </section>
       <section class="card info-card"><h2>Statements and accounts</h2>
         <p>Bank statements and EPF passbooks are processed in your browser and aren't stored as files.</p>

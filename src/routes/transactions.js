@@ -23,6 +23,7 @@ import {
 import {
   importBankTransactions,
   deleteAllBankTransactions,
+  deleteQuickTransaction,
   updateBankTransactionCategory,
   updateBankTransactionInvestment,
   updateBankTransactionHoldingInvestment,
@@ -38,7 +39,7 @@ import { isIncomeVisible } from "../lib/income-privacy.js";
 import { isCreditBill, markCreditBillForImport } from "../models/credit-bill-split.js";
 import { formatGoalName, normalizeName } from "../lib/name-formatting.js";
 import {
-  canRetryCompletedBankImport, checkDocumentImport, claimDocumentImport, documentOwnerId, finishDocumentImport,
+  checkDocumentImport, claimDocumentImport, documentOwnerId, finishDocumentImport,
   getDocumentImport, listBankDocumentBindings, reportFailedDocumentImport,
   saveDocumentBinding
 } from "../services/documents.js";
@@ -412,8 +413,8 @@ async function saveSavedTransactionClassification(transactionId, classification,
 
 function handleSavedClassificationChange(select) {
   const classification = select.value;
-  const row = select.closest("tr");
-  row?.querySelectorAll("[data-saved-classification-fields]").forEach((fields) => {
+  const editor = select.closest(".transaction-classification-editor");
+  editor?.querySelectorAll("[data-saved-classification-fields]").forEach((fields) => {
     fields.hidden = fields.dataset.savedClassificationFields !== classification;
   });
 }
@@ -438,11 +439,14 @@ function positionTransactionEditor(button, editor) {
 
 function closeTransactionEditor(container) {
   const editor = container.querySelector(".transaction-classification-editor");
-  const button = container.querySelector(".transaction-edit-button");
+  const row = container.closest("tr");
+  const button = row?.querySelector(".transaction-edit-button");
   editor.hidden = true;
-  button.textContent = "Edit";
-  button.setAttribute("aria-expanded", "false");
-  button.setAttribute("aria-label", "Edit transaction category");
+  if (button) {
+    button.textContent = "Edit";
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", "Edit transaction category");
+  }
 }
 
 async function saveTransactionEditor(button, container, editor) {
@@ -525,8 +529,7 @@ async function scanStatement(form) {
     confirmUncertainDocument(identity.uncertainties, (message) => window.confirm(message), accountConfirmation);
     const savedInstitution = bindings.find((binding) => binding.account_key === accountKey)?.institution || institution;
     const previousImport = await getDocumentImport(pdf.hash, owner);
-    const allowCompletedBankRetry = await canRetryCompletedBankImport(previousImport, accountKey, owner);
-    const retry = checkDocumentImport(previousImport, (message) => window.confirm(message), { allowCompletedBankRetry });
+    const retry = checkDocumentImport(previousImport, (message) => window.confirm(message));
 
     const { parsePdfStatement } = await import("../lib/pdf-statement.js");
     const parsed = await parsePdfStatement(pdf.data, pdfPassword);
@@ -949,6 +952,14 @@ export function initializeTransactionRoutes() {
   });
 
   document.addEventListener("click", (event) => {
+    // Close any open transaction action menus if clicking outside them
+    const clickedMenu = event.target.closest(".transaction-actions-menu");
+    if (!clickedMenu) {
+      document.querySelectorAll(".transaction-actions-menu[open]").forEach((menu) => {
+        menu.open = false;
+      });
+    }
+
     const matchPageButton = event.target.closest("[data-quick-match-page]");
     if (matchPageButton) {
       setQuickMatchPage(Number(matchPageButton.dataset.quickMatchPage));
@@ -1036,14 +1047,16 @@ export function initializeTransactionRoutes() {
     }
     const cancelClassification = event.target.closest('[data-action="cancel-transaction-classification"]');
     if (cancelClassification) {
-      rerenderExpensesFromCache();
+      const editor = cancelClassification.closest(".transaction-classification-editor");
+      const classification = editor?.closest(".transaction-classification");
+      if (classification) closeTransactionEditor(classification);
       return;
     }
     const saveClassification = event.target.closest('[data-action="save-transaction-classification"]');
     if (saveClassification) {
-      const classification = saveClassification.closest(".transaction-classification");
-      const editor = classification?.querySelector(".transaction-classification-editor");
-      const editButton = classification?.querySelector(".transaction-edit-button");
+      const editor = saveClassification.closest(".transaction-classification-editor");
+      const classification = editor?.closest(".transaction-classification");
+      const editButton = classification?.closest("tr")?.querySelector(".transaction-edit-button");
       if (editor && editButton && !editor.hidden) void saveTransactionEditor(editButton, classification, editor);
       return;
     }
@@ -1080,7 +1093,8 @@ export function initializeTransactionRoutes() {
         editClassification.closest("[data-income-transaction]").querySelector('[data-action="income-privacy"]')?.click();
         return;
       }
-      const classification = editClassification.closest(".transaction-classification");
+      const row = editClassification.closest("tr");
+      const classification = row?.querySelector(".transaction-classification");
       const editor = classification?.querySelector(".transaction-classification-editor");
       if (!editor) return;
       if (!editor.hidden) {
@@ -1098,6 +1112,23 @@ export function initializeTransactionRoutes() {
       positionTransactionEditor(editClassification, editor);
       return;
     }
+    const deleteTransactionButton = event.target.closest('[data-transaction-delete]');
+    if (deleteTransactionButton) {
+      const transactionId = deleteTransactionButton.dataset.transactionDelete;
+      if (!window.confirm("Delete this transaction? This cannot be undone.")) return;
+      deleteTransactionButton.disabled = true;
+      deleteQuickTransaction(transactionId, getAuthenticatedUserId())
+        .then(() => {
+          document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
+          showToast("Transaction deleted.");
+        })
+        .catch((error) => {
+          console.error("Could not delete transaction:", error);
+          showToast(error.message || "Couldn't delete the transaction.");
+        })
+        .finally(() => { deleteTransactionButton.disabled = false; });
+      return;
+    }
     const accountTab = event.target.closest("[data-transaction-account]");
     if (accountTab) {
       const selectedAccount = accountTab.dataset.transactionAccount;
@@ -1106,7 +1137,14 @@ export function initializeTransactionRoutes() {
         tab.setAttribute("aria-pressed", String(tab.dataset.transactionAccount === selectedAccount));
       });
       document.querySelectorAll("[data-transaction-account-row]").forEach((row) => {
-        row.hidden = Boolean(selectedAccount && row.dataset.transactionAccountRow !== selectedAccount);
+        const isQuickTransaction = row.closest("[data-quick-transaction]");
+        if (!selectedAccount) {
+          row.hidden = false;
+        } else if (selectedAccount === "quick") {
+          row.hidden = !isQuickTransaction;
+        } else {
+          row.hidden = isQuickTransaction || row.dataset.transactionAccountRow !== selectedAccount;
+        }
       });
       return;
     }
@@ -1140,4 +1178,66 @@ export function initializeTransactionRoutes() {
       if (event.target.dataset.importComplete === "true") document.dispatchEvent(new CustomEvent("financehub:refresh"));
     }
   }, true);
+
+  document.addEventListener("toggle", (event) => {
+    if (event.target.classList.contains("transaction-actions-menu") && event.target.open) {
+      document.querySelectorAll(".transaction-actions-menu[open]").forEach((menu) => {
+        if (menu !== event.target) menu.open = false;
+      });
+    }
+  }, true);
+
+  // Handle tab switching for transaction tabs
+  document.addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-transaction-tab]");
+    if (!tab) return;
+
+    const tabName = tab.dataset.transactionTab;
+    const container = document.querySelector(".transaction-tabs-container");
+    if (!container) return;
+
+    // Update active tab
+    container.querySelectorAll("[data-transaction-tab]").forEach((t) => {
+      t.classList.toggle("active", t === tab);
+    });
+
+    // Show/hide content
+    container.querySelectorAll("[data-transaction-tab-content]").forEach((content) => {
+      content.classList.toggle("hidden", content.dataset.transactionTabContent !== tabName);
+    });
+  });
+
+  document.addEventListener("financehub:transactions-refresh", async () => {
+    try {
+      const { loadBankTransactions } = await import("../services/transactions.js");
+      const { getWorkspaceData, getActivePage } = await import("../app.js");
+      if (getActivePage() !== "expenses") {
+        document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        return;
+      }
+      const data = getWorkspaceData();
+      if (!data) {
+        document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        return;
+      }
+      const transactionState = await loadBankTransactions();
+      data.transactions = transactionState.transactions;
+      data.transactionsAvailable = transactionState.available;
+      data.quickTransactionsAvailable = transactionState.quickTransactionsAvailable;
+      data.investmentContributionsAvailable = transactionState.investmentContributionsAvailable;
+      data.investmentHoldingsAvailable = transactionState.investmentHoldingsAvailable;
+      data.investmentRetirementAvailable = transactionState.investmentRetirementAvailable;
+      data.protectionPaymentsAvailable = transactionState.protectionPaymentsAvailable;
+      data.liabilityPaymentsAvailable = transactionState.liabilityPaymentsAvailable;
+      data.transactionClassificationsAvailable = transactionState.transactionClassificationsAvailable;
+      data.incomeCategoriesAvailable = transactionState.incomeCategoriesAvailable;
+      const mainContent = document.querySelector("#main-content");
+      if (mainContent) {
+        mainContent.innerHTML = renderTransactions(data);
+      }
+    } catch (error) {
+      console.error("Could not refresh transactions:", error);
+      document.dispatchEvent(new CustomEvent("financehub:refresh"));
+    }
+  });
 }

@@ -831,6 +831,16 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .statement-preview-table .data-table td:nth-child(2) { min-width: 200px; white-space: normal; }
 .statement-preview-table .data-table td:last-child { min-width: 150px; }
 .statement-preview-table select { min-height: 34px; padding: 6px; }
+.statement-duplicates .data-table { min-width: 850px; }
+.statement-duplicates .data-table td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.statement-duplicates .data-table td:first-child { min-width: 64px; padding: 4px 10px; }
+.statement-duplicates .data-table td:nth-child(2) { min-width: 100px; white-space: nowrap; }
+.statement-duplicates .data-table td:nth-child(3),
+.statement-duplicates .data-table td:last-child { min-width: 220px; }
+.statement-duplicates .data-table td:nth-child(4),
+.statement-duplicates .data-table td:nth-child(5) { white-space: nowrap; }
+.statement-duplicate-check { display: grid; width: 44px; height: 44px; place-items: center; cursor: pointer; }
+.statement-duplicate-check input[type="checkbox"] { width: 18px; height: 18px; min-width: 18px; min-height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .statement-classification-select, .statement-classification-fields select, .statement-classification-fields input { width: 100%; min-width: 0; min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 10px; }
 .statement-classification-fields { display: grid; gap: 8px; margin-top: 7px; }
 .statement-classification-fields[hidden] { display: none; }
@@ -888,6 +898,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .outflow-chart-tooltip { position: absolute; z-index: 3; right: 0; bottom: calc(100% + 5px); display: none; max-width: min(280px, 90vw); padding: 7px 9px; border-radius: 7px; background: var(--ink); color: #fff; font-size: 9px; white-space: nowrap; }
 .outflow-chart-row:hover .outflow-chart-tooltip, .outflow-chart-row:focus .outflow-chart-tooltip { display: block; }
 .transaction-account-tabs { display: flex; gap: 6px; margin-bottom: 13px; padding-bottom: 8px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.transactions-table-wrapper .transaction-account-tabs { margin: 0; padding: 8px; }
 .transaction-account-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 10px; white-space: nowrap; cursor: pointer; }
 .transaction-account-tab[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .transaction-account-tab > span { padding: 2px 6px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 8px; }
@@ -2382,6 +2393,38 @@ html {
   font-family: Manrope, sans-serif;
 }
 
+.metric-box-value.positive-text { color: var(--green); }
+.metric-box-value.negative-text { color: var(--red); }
+
+.overview-breakdown {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.overview-breakdown summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.overview-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.overview-breakdown-row span { min-width: 0; overflow-wrap: anywhere; }
+.overview-breakdown-row strong { text-align: right; white-space: nowrap; color: var(--ink); }
+.overview-breakdown-row strong.positive-text { color: var(--green); }
+.overview-breakdown-row strong.negative-text { color: var(--red); }
+.overview-breakdown-note { margin: 8px 0 0; line-height: 1.4; }
+.wealth-breakdown { border-top: 1px solid var(--line); padding-top: 8px; }
+.wealth-breakdown h4 { color: var(--ink); font-size: 11px; margin: 10px 0 0; }
+
 /* Two-column sections */
 .overview-sections {
   display: grid;
@@ -2439,9 +2482,9 @@ html {
 }
 
 .wealth-info {
-  display: flex;
-  flex-direction: row;
-  gap: 24px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   font-size: 12px;
   align-items: center;
   justify-content: space-between;
@@ -2451,7 +2494,7 @@ html {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1;
+  min-width: 0;
 }
 
 .wealth-dot {
@@ -2464,7 +2507,6 @@ html {
 
 .wealth-info-row span:nth-child(2) {
   color: var(--muted);
-  flex: 0;
 }
 
 .wealth-info-row strong {
@@ -2475,6 +2517,7 @@ html {
 }
 
 .wealth-total-row {
+  grid-column: 1 / -1;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2685,6 +2728,10 @@ html {
   }
   
   .metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wealth-info {
     grid-template-columns: 1fr;
   }
   

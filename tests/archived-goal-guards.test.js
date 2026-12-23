@@ -167,24 +167,30 @@ test("overview allocation follows goal wealth types and counts shared assets onc
   ];
   const holdings = [{ id: "fund", quantity: 2, average_price: 50, current_price: 100 }];
   const retirementAccounts = [{ id: "retirement", balance: 300 }];
+  const goalAssetValues = [
+    { id: "shared-asset", financial_account_id: "shared", asset_type: "savings_account", current_value: 1000 },
+    { id: "free-asset", financial_account_id: "free", asset_type: "fd", current_value: 500 },
+    { id: "fund-asset", investment_holding_id: "fund", asset_type: "mutual_fund", current_value: 200 },
+    { id: "retirement-asset", retirement_account_id: "retirement", asset_type: "epf", current_value: 300 }
+  ];
   const emergency = { id: "emergency", status: "active", category: "emergency_fund", target_amount: 1000, current_amount: 250,
-    linked_assets: [{ financial_account_id: "shared", asset_type: "savings_account", contribution_value: 250, allocation_percent: 25 }] };
+    linked_assets: [{ id: "shared-asset", financial_account_id: "shared", asset_type: "savings_account", contribution_value: 250, allocation_percent: 25 }] };
   const goals = [emergency, { id: "goal", status: "archived", wealth_type: "uncommitted", target_amount: 100,
-    linked_assets: [{ financial_account_id: "shared", allocation_percent: 25 }, { investment_holding_id: "fund", allocation_percent: 50 }] },
+    linked_assets: [{ id: "shared-asset", financial_account_id: "shared", allocation_percent: 25 }, { id: "fund-asset", investment_holding_id: "fund", allocation_percent: 50 }] },
     { id: "retirement-goal", status: "active", wealth_type: "planned", target_amount: 1000, current_amount: 150,
-      linked_assets: [{ retirement_account_id: "retirement", allocation_percent: 50, contribution_value: 150 }] }];
-  const data = { accounts, holdings, goals, retirementAccounts, liabilities: [], cashflow: [] };
+      linked_assets: [{ id: "retirement-asset", retirement_account_id: "retirement", allocation_percent: 50, contribution_value: 150 }] }];
+  const data = { accounts, holdings, goals, retirementAccounts, goalAssetValues, liabilities: [], cashflow: [] };
   assert.deepEqual(calculateOverviewWealthAllocation(data, 2000), { planned: 400, uncommitted: 1600 });
   let html = renderDashboard({ demo: false, data });
-  assert.match(html, /Assets<\/span><strong>₹1,450<\/strong>/);
-  assert.match(html, /All assets, including emergency and retirement: ₹2,000/);
-  assert.match(html, /Planned Wealth: <strong>₹400 \(20%\)<\/strong>/);
-  assert.match(html, /Uncommitted Wealth: <strong>₹1,600 \(80%\)<\/strong>/);
+  assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹1,700/);
+  assert.match(html, /Total goal-eligible wealth<\/span>\s*<strong>₹2,000/);
+  assert.match(html, /<strong>₹400 \(20%\)<\/strong>/);
+  assert.match(html, /<strong>₹1,600 \(80%\)<\/strong>/);
   emergency.wealth_type = "uncommitted";
   html = renderDashboard({ demo: false, data });
-  assert.match(html, /Assets<\/span><strong>₹1,450<\/strong>/);
-  assert.match(html, /Planned Wealth: <strong>₹150 \(8%\)<\/strong>/);
-  assert.match(html, /Uncommitted Wealth: <strong>₹1,850 \(92%\)<\/strong>/);
+  assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹1,700/);
+  assert.match(html, /<strong>₹150 \(8%\)<\/strong>/);
+  assert.match(html, /<strong>₹1,850 \(92%\)<\/strong>/);
   goals[1].wealth_type = "planned";
   assert.deepEqual(calculateOverviewWealthAllocation(data, 2000), { planned: 500, uncommitted: 1500 });
   goals[1].linked_assets = [];

@@ -473,11 +473,14 @@ test("statement imports report the individual rows skipped by the database", asy
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
   try {
     const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
-    const { importBankTransactions } = await server.ssrLoadModule("/src/services/transactions.js");
+    const { importBankTransactions, addSkippedBankTransactions } = await server.ssrLoadModule("/src/services/transactions.js");
     const client = getSupabaseClient();
     client.auth.getUser = async () => ({ data: { user: { id: "synthetic-user" } }, error: null });
     let captured;
     let skipAll = false;
+    let insertAll = false;
+    let manualMode = false;
+    const savedKeys = new Set();
     client.from = (table) => {
       assert.equal(table, "bank_transactions");
       return {
@@ -487,7 +490,24 @@ test("statement imports report the individual rows skipped by the database", asy
           return {
             select(columns) {
               assert.equal(columns, "dedupe_key");
+              if (manualMode) {
+                const added = records.filter((record) => !savedKeys.has(record.dedupe_key));
+                for (const record of added) savedKeys.add(record.dedupe_key);
+                return Promise.resolve({ data: added.map(({ dedupe_key }) => ({ dedupe_key })), error: null });
+              }
+              if (insertAll) return Promise.resolve({ data: records.map(({ dedupe_key }) => ({ dedupe_key })), error: null });
               return Promise.resolve({ data: skipAll ? [] : [{ dedupe_key: records[1].dedupe_key }], error: null });
+            }
+          };
+        },
+        select() {
+          return {
+            eq() {
+              return {
+                in(_column, keys) {
+                  return Promise.resolve({ data: captured.filter((record) => keys.includes(record.dedupe_key)), error: null });
+                }
+              };
             }
           };
         }
@@ -497,6 +517,14 @@ test("statement imports report the individual rows skipped by the database", asy
       transaction_date: "2026-12-01", description: "Synthetic debit", direction: "debit",
       amount: 100, category: "groceries", transaction_classification: "expense"
     };
+    insertAll = true;
+    const newImport = await importBankTransactions({
+      accountId: "synthetic-account", accountLabel: "Synthetic bank", transactions: [transaction]
+    });
+    assert.equal(newImport.inserted, 1);
+    assert.equal(newImport.duplicates, 0);
+    assert.deepEqual(newImport.duplicateTransactions, []);
+    insertAll = false;
     const result = await importBankTransactions({
       accountId: "synthetic-account", accountLabel: "Synthetic bank",
       transactions: [transaction, { ...transaction }]
@@ -504,10 +532,16 @@ test("statement imports report the individual rows skipped by the database", asy
     assert.notEqual(captured[0].dedupe_key, captured[1].dedupe_key);
     assert.equal(result.inserted, 1);
     assert.equal(result.duplicates, 1);
-    assert.deepEqual(result.duplicateTransactions, [{
-      transaction_date: transaction.transaction_date, description: transaction.description,
-      direction: transaction.direction, amount: transaction.amount
-    }]);
+    assert.equal(result.duplicateTransactions[0].description, transaction.description);
+    assert.equal(result.duplicateTransactions[0].existing.description, transaction.description);
+    assert.notEqual(result.freshRecords[0].dedupe_key, captured[0].dedupe_key);
+    assert.equal(result.freshRecords[0].user_id, "synthetic-user");
+    manualMode = true;
+    await assert.rejects(addSkippedBankTransactions(result.freshRecords, "another-user"), /session changed/i);
+    await addSkippedBankTransactions(result.freshRecords, "synthetic-user");
+    await addSkippedBankTransactions(result.freshRecords, "synthetic-user");
+    assert.equal(savedKeys.size, 1);
+    manualMode = false;
     skipAll = true;
     const investment = {
       ...transaction, category: null, transaction_classification: "investment", investment_account_id: "synthetic-investment"

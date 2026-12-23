@@ -21,6 +21,7 @@ import {
   setQuickMatchFilter
 } from "../modules/transactions.js";
 import {
+  addSkippedBankTransactions,
   importBankTransactions,
   deleteAllBankTransactions,
   deleteQuickTransaction,
@@ -45,6 +46,7 @@ import {
 } from "../services/documents.js";
 
 let pendingImport = null;
+let pendingSkippedImport = null;
 let uploadBusy = false;
 let saveBusy = false;
 
@@ -628,6 +630,7 @@ async function saveStatement(dialog) {
       transactions: pendingImport.rows,
       expectedUserId: claim.owner
     });
+    const importOwner = claim.owner;
     await finishDocumentImport(claim, "completed");
     claim = null;
     const scanned = pendingImport.scanned || pendingImport.rows.length;
@@ -637,6 +640,7 @@ async function saveStatement(dialog) {
     setTransactionsAccount(null);
     setTransactionsMonth("latest");
     if (result.duplicates) {
+      pendingSkippedImport = { records: result.freshRecords, owner: importOwner };
       dialog.dataset.importComplete = "true";
       dialog.innerHTML = renderStatementImportResult({ scanned, ...result, reviewQuickMatches: hasQuickEntries });
     } else {
@@ -661,6 +665,38 @@ async function saveStatement(dialog) {
       submitButton.disabled = false;
       submitButton.textContent = `Save ${pendingImport?.rows.length || 0} transactions`;
     }
+  }
+}
+
+async function addSelectedSkippedTransactions(dialog) {
+  if (!pendingSkippedImport || saveBusy) return;
+  const indices = [...dialog.querySelectorAll("[data-add-skipped]:checked")]
+    .map((input) => Number(input.dataset.addSkipped));
+  if (!indices.length) {
+    showPreviewError(dialog, "Select at least one entry to add separately.");
+    return;
+  }
+  const records = indices.map((index) => pendingSkippedImport.records[index]);
+  if (records.some((record) => !record)) {
+    showPreviewError(dialog, "Could not identify the selected entries. Scan the statement again.");
+    return;
+  }
+  if (!window.confirm("Add the selected entries as separate transactions? They will be counted in addition to the existing bank entries.")) return;
+  const button = dialog.querySelector('[data-statement-action="add-skipped"]');
+  saveBusy = true;
+  button.disabled = true;
+  try {
+    await addSkippedBankTransactions(records, pendingSkippedImport.owner);
+    pendingSkippedImport = null;
+    dialog.close();
+    document.dispatchEvent(new CustomEvent("financehub:refresh"));
+    showToast("Selected statement entries saved separately.");
+  } catch (error) {
+    console.error("Could not save selected statement entries:", error);
+    showPreviewError(dialog, `${error.message || "Could not save the selected entries."} Retry this selection or check existing data before scanning again.`);
+  } finally {
+    saveBusy = false;
+    button.disabled = false;
   }
 }
 
@@ -1163,8 +1199,15 @@ export function initializeTransactionRoutes() {
         });
       return;
     }
+    const addSkippedButton = event.target.closest('[data-statement-action="add-skipped"]');
+    if (addSkippedButton) {
+      void addSelectedSkippedTransactions(addSkippedButton.closest("dialog"));
+      return;
+    }
     if (event.target.closest('[data-statement-action="close"]')) {
+      if (saveBusy) return;
       pendingImport = null;
+      pendingSkippedImport = null;
       const dialog = event.target.closest("dialog");
       const refresh = dialog?.dataset.importComplete === "true";
       dialog?.close();
@@ -1174,7 +1217,12 @@ export function initializeTransactionRoutes() {
 
   document.addEventListener("cancel", (event) => {
     if (event.target.id === "statement-preview") {
+      if (saveBusy) {
+        event.preventDefault();
+        return;
+      }
       pendingImport = null;
+      pendingSkippedImport = null;
       if (event.target.dataset.importComplete === "true") document.dispatchEvent(new CustomEvent("financehub:refresh"));
     }
   }, true);

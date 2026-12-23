@@ -120,7 +120,7 @@ export function incomePrivacyButton() {
   return `<button class="income-privacy-button" type="button" data-action="income-privacy" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>`;
 }
 
-export function sensitiveIncome(value, placeholder = "---") {
+export function sensitiveIncome(value, placeholder = "---", { respectVisibility = false } = {}) {
   const id = String(++nextId);
   const entry = { value: String(value), placeholder };
   values.set(id, entry);
@@ -134,8 +134,8 @@ export function sensitiveIncome(value, placeholder = "---") {
       }
     });
   }
-  // Always show income value, no privacy toggle
-  return `<span class="sensitive-income"><span data-income-value="${id}">${escapeHtml(entry.value)}</span></span>`;
+  const initialValue = respectVisibility && !visible ? entry.placeholder : entry.value;
+  return `<span class="sensitive-income"><span data-income-value="${id}">${escapeHtml(initialValue)}</span></span>`;
 }
 
 export function incomeVisibilityAttributes() {

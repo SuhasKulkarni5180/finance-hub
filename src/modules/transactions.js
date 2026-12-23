@@ -835,93 +835,28 @@ export function getTransactionWorkspaceData() {
   return transactionWorkspaceData;
 }
 
-export function renderStatementImportResult({ scanned, inserted, duplicates, duplicateTransactions = [], duplicatePairs = [], reviewQuickMatches = false }) {
-  // If we have duplicate pairs with matching data, show detailed pairs
-  if (duplicatePairs && duplicatePairs.length > 0) {
-    const pairsHtml = duplicatePairs.map((pair, idx) => {
-      const bankTx = pair.bankTransaction;
-      const matches = pair.matchingQuickTransactions || [];
-      const topMatch = matches.length > 0 ? matches[0] : null;
-      const confidence = topMatch ? Math.round(topMatch.confidence * 100) : 0;
-      const isCredit = bankTx.direction === "credit";
-      
-      const matchesHtml = matches.slice(0, 3).map((match, mIdx) => {
-        const matchConfidence = Math.round(match.confidence * 100);
-        return `
-          <div class="match-option" style="margin-top: 10px; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
-            <label style="display: flex; align-items: start;">
-              <input type="radio" name="pair-${idx}-quick" value="${match.quick.id}" class="pair-quick-selector" ${mIdx === 0 ? 'checked' : ''} style="margin-right: 8px; margin-top: 2px;" />
-              <div style="flex: 1;">
-                <strong>Quick Add Match</strong> (${matchConfidence}%)<br/>
-                <small>Date: ${match.quick.transaction_date} | Amount: ${money(match.quick.amount)} | Note: ${escapeHtml(match.quick.note || '(no note)')}</small>
-              </div>
-            </label>
-          </div>
-        `;
-      }).join('');
-      
-      return `
-        <div class="duplicate-pair" data-pair-id="${idx}" style="margin-bottom: 15px; padding: 12px; border: 1px solid #ccc; border-radius: 6px; background: #f9f9f9;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-            <strong style="font-size: 16px;">${escapeHtml(bankTx.description)}</strong>
-            ${confidence > 0 ? `<span style="background: #e3f2fd; color: #1976d2; padding: 4px 8px; border-radius: 3px; font-size: 12px; font-weight: bold;">${confidence}% Match</span>` : ''}
-          </div>
-          
-          <div style="margin-bottom: 10px;">
-            <strong style="display: block; margin-bottom: 5px;">Bank Statement Entry</strong>
-            <label style="display: flex; align-items: start;">
-              <input type="radio" name="pair-${idx}-source" value="bank" class="pair-selector" checked style="margin-right: 8px; margin-top: 2px;" />
-              <div>
-                ${isCredit ? sensitiveIncome(bankTx.transaction_date) : escapeHtml(bankTx.transaction_date)} · ${isCredit ? sensitiveIncome(bankTx.description) : escapeHtml(bankTx.description)} · ${bankTx.direction === 'credit' ? '+' : '−'}${money(bankTx.amount)}
-              </div>
-            </label>
-          </div>
-          
-          ${matches.length > 0 ? `
-            <div>
-              <strong style="display: block; margin-bottom: 5px;">Quick Add Matches Found:</strong>
-              ${matchesHtml}
-            </div>
-          ` : `
-            <div style="padding: 8px; background: #fff3cd; border-radius: 4px; color: #856404;">
-              <small>No matching Quick Add transactions found</small>
-            </div>
-          `}
-        </div>
-      `;
-    }).join('');
-    
-    return `<div class="statement-preview-form">
-      <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>Review ${duplicates > 1 ? 'duplicate pairs' : 'duplicate pair'}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
-      <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicate${duplicates !== 1 ? 's' : ''}.</p>
-      <p class="statement-upload-note">Select which entry to keep as primary. Unselected duplicates will be marked for review.</p>
-      <div style="max-height: 400px; overflow-y: auto; margin: 15px 0;">
-        ${pairsHtml}
-      </div>
-      <div class="statement-preview-footer"><button class="primary-button" type="button" data-statement-action="confirm-duplicates">Confirm Selection</button><button class="secondary-button" type="button" data-statement-action="close">Cancel</button></div>
-    </div>`;
-  }
-  
-  // Fallback to original behavior for simple duplicates
+export function renderStatementImportResult({ scanned, inserted, duplicates, duplicateTransactions = [], reviewQuickMatches = false }) {
+  const maskedIncome = (value, placeholder) => sensitiveIncome(value, placeholder, { respectVisibility: true });
   const rows = duplicateTransactions.map((transaction, index) => {
     const isCredit = transaction.direction === "credit";
-    const primaryChecked = index === 0 ? ' checked' : '';
+    const existing = transaction.existing;
     return `<tr>
-      <td><input type="radio" name="duplicate-primary-${index}" value="bank" class="duplicate-selector"${primaryChecked}></td>
-      <td>${isCredit ? sensitiveIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td>
-      <td>${isCredit ? sensitiveIncome(transaction.description) : escapeHtml(transaction.description)}</td>
+      <td><input type="checkbox" data-add-skipped="${index}" aria-label="Add statement entry ${index + 1} as a separate transaction"></td>
+      <td>${isCredit ? maskedIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td>
+      <td>${isCredit ? maskedIncome(transaction.description) : escapeHtml(transaction.description)}</td>
       <td>${isCredit ? "Credit" : "Debit"}</td>
-      <td>${isCredit ? sensitiveIncome(money(transaction.amount), "₹ ••••••") : money(transaction.amount)}</td>
-      <td><span class="badge">Bank statement</span></td>
+      <td>${isCredit ? maskedIncome(money(transaction.amount), "₹ ••••••") : money(transaction.amount)}</td>
+      <td>${existing ? `${existing.direction === "credit" ? maskedIncome(existing.transaction_date) : escapeHtml(existing.transaction_date)} · ${existing.direction === "credit" ? maskedIncome(existing.description) : escapeHtml(existing.description)} · ${existing.direction === "credit" ? maskedIncome(money(existing.amount), "₹ ••••••") : money(existing.amount)} · ${escapeHtml(existing.account_label)}` : ""}</td>
     </tr>`;
   });
   return `<div class="statement-preview-form">
     <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>${duplicates ? "Review duplicates" : "Statement imported"}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
     <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicate${duplicates !== 1 ? 's' : ''}.</p>
     ${reviewQuickMatches ? '<p class="statement-upload-note">Check Expenses for Quick Add matches that need to be reviewed.</p>' : ""}
-    ${duplicates ? `<p class="statement-upload-note">These transactions match existing entries. Select which entry to keep as the primary record:</p>
-    <div class="statement-preview-table"><table><thead><tr><th>Keep</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>SOURCE</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>` : ""}
-    <div class="statement-preview-footer"><button class="primary-button" type="button" data-statement-action="close">Done</button></div>
+    ${duplicates ? `<p class="statement-upload-note">These entries matched previously imported bank transactions, not Quick Add entries. Select an entry only if it represents a separate transaction; adding it will affect your balances and totals.</p>
+    <div class="statement-preview-table"><table><thead><tr><th>Add separately</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>EXISTING BANK ENTRY</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+    <p class="statement-preview-error" role="alert" hidden></p>` : ""}
+    <div class="statement-preview-footer">${duplicates ? '<button class="primary-button" type="button" data-statement-action="add-skipped">Add selected separately</button>' : ""}<button class="secondary-button" type="button" data-statement-action="close">Done</button></div>
   </div>`;
 }
 

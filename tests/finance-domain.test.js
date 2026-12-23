@@ -221,14 +221,20 @@ test("duplicate import report identifies skipped rows while protecting income", 
   const html = renderStatementImportResult({
     scanned: 3, inserted: 1, duplicates: 2,
     duplicateTransactions: [
-      { transaction_date: "2026-12-03", description: "<Synthetic debit>", direction: "debit", amount: 42 },
-      { transaction_date: "2026-12-04", description: "Synthetic confidential credit", direction: "credit", amount: 654321 }
+      { transaction_date: "2026-12-03", description: "<Synthetic debit>", direction: "debit", amount: 42,
+        existing: { transaction_date: "2026-12-03", description: "<Existing debit>", direction: "debit", amount: 42, account_label: "Bank" } },
+      { transaction_date: "2026-12-04", description: "Synthetic confidential credit", direction: "credit", amount: 654321,
+        existing: { transaction_date: "2026-12-04", description: "Existing confidential credit", direction: "credit", amount: 654321, account_label: "Bank" } }
     ]
   });
   assert.match(html, /Scanned 3; added 1; skipped 2 duplicates/);
   assert.match(html, /2026-12-03/);
   assert.match(html, /&lt;Synthetic debit&gt;/);
-  assert.doesNotMatch(html, /Synthetic confidential credit|2026-12-04|6,54,321/);
+  assert.match(html, /&lt;Existing debit&gt;/);
+  assert.match(html, /matched previously imported bank transactions, not Quick Add entries/);
+  assert.match(html, /data-add-skipped="0"/);
+  assert.match(html, /data-statement-action="add-skipped"/);
+  assert.doesNotMatch(html, /checked|Quick Add Match|Synthetic confidential credit|Existing confidential credit|2026-12-04|6,54,321/);
   assert.match(html, /data-income-value/);
 });
 

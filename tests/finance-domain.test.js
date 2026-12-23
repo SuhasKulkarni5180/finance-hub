@@ -42,6 +42,19 @@ import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 import { calculateOverviewAllocationDetails } from "../src/models/goals.js";
 
+test("overview orders summary cards before health, wealth, goals, and review", () => {
+  for (const demo of [false, true]) {
+    const html = renderDashboard({ demo, data: {} });
+    const labels = [
+      "Net Worth", "Assets", "Income", "Monthly Outflows", "Pending Amount",
+      "Financial Health Score", "Planned vs Uncommitted Wealth", "Goal Progress", "Review Queue"
+    ];
+    const positions = labels.map((label) => html.indexOf(`>${label}<`));
+    assert.ok(positions.every((position) => position >= 0));
+    assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]));
+  }
+});
+
 test("overview breakdown reconciles shared goal allocations and includes emergency assets once", () => {
   const bank = { id: "bank-asset", financial_account_id: "bank", asset_type: "savings_account", current_value: 1000.01 };
   const fund = { id: "fund-asset", investment_holding_id: "fund", asset_type: "mutual_fund", current_value: 200.01 };

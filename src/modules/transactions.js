@@ -893,7 +893,7 @@ export function renderStatementImportResult({ scanned, inserted, duplicates, dup
     
     return `<div class="statement-preview-form">
       <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>Review ${duplicates > 1 ? 'duplicate pairs' : 'duplicate pair'}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
-      <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; found ${duplicates} duplicate(s).</p>
+      <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicate${duplicates !== 1 ? 's' : ''}.</p>
       <p class="statement-upload-note">Select which entry to keep as primary. Unselected duplicates will be marked for review.</p>
       <div style="max-height: 400px; overflow-y: auto; margin: 15px 0;">
         ${pairsHtml}
@@ -917,7 +917,7 @@ export function renderStatementImportResult({ scanned, inserted, duplicates, dup
   });
   return `<div class="statement-preview-form">
     <div class="statement-preview-header"><div><p class="eyebrow">Import complete</p><h2>${duplicates ? "Review duplicates" : "Statement imported"}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close import report" data-statement-action="close">×</button></div>
-    <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; found ${duplicates} duplicate(s).</p>
+    <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicate${duplicates !== 1 ? 's' : ''}.</p>
     ${reviewQuickMatches ? '<p class="statement-upload-note">Check Expenses for Quick Add matches that need to be reviewed.</p>' : ""}
     ${duplicates ? `<p class="statement-upload-note">These transactions match existing entries. Select which entry to keep as the primary record:</p>
     <div class="statement-preview-table"><table><thead><tr><th>Keep</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>SOURCE</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>` : ""}

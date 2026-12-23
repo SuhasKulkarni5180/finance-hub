@@ -54,6 +54,63 @@ export function calculateOverviewWealthAllocation({ accounts = [], holdings = []
   return { planned, uncommitted: Math.round((totalAssets - planned) * 100) / 100 };
 }
 
+export function calculateOverviewAllocationDetails({ goalAssetValues = [], goals = [] }) {
+  const amounts = goals.map(() => 0);
+  let total = 0;
+  let unallocated = 0;
+  let emergency = 0;
+  const seen = new Set();
+
+  for (const asset of goalAssetValues) {
+    if (!asset.id || seen.has(asset.id)) continue;
+    seen.add(asset.id);
+    const value = Math.round(Math.max(0, Number(asset.current_value) || 0) * 100);
+    total += value;
+    const links = [];
+    goals.forEach((goal, index) => {
+      for (const link of goal.linked_assets || []) {
+        if (link.id !== asset.id) continue;
+        const percent = Number(link.allocation_percent);
+        if (Number.isFinite(percent) && percent > 0) links.push({ index, percent });
+      }
+    });
+    const allocatedPercent = links.reduce((sum, link) => sum + link.percent, 0);
+    const denominator = Math.max(100, allocatedPercent);
+    const shares = links.map((link) => ({ ...link, exact: value * link.percent / denominator }));
+    shares.push({ index: -1, exact: value * Math.max(0, 100 - allocatedPercent) / denominator });
+    let remaining = value;
+    for (const share of shares) {
+      share.cents = Math.floor(share.exact);
+      remaining -= share.cents;
+    }
+    shares.sort((a, b) => (b.exact - b.cents) - (a.exact - a.cents));
+    for (let i = 0; i < remaining; i += 1) shares[i].cents += 1;
+    for (const share of shares) {
+      if (share.index === -1) {
+        unallocated += share.cents;
+      } else {
+        amounts[share.index] += share.cents;
+        const goal = goals[share.index];
+        if (goal.status === "active" && isEmergencyGoal(goal)
+          && !["epf", "nps"].includes(asset.asset_type)) emergency += share.cents;
+      }
+    }
+  }
+
+  const goalAmounts = goals.map((goal, index) => ({ goal, amount: amounts[index] / 100 }));
+  const plannedCents = goals.reduce((sum, goal, index) => (
+    sum + (goalWealthType(goal) === "planned" ? amounts[index] : 0)
+  ), 0);
+  return {
+    total: total / 100,
+    planned: plannedCents / 100,
+    uncommitted: (total - plannedCents) / 100,
+    unallocated: unallocated / 100,
+    emergency: emergency / 100,
+    goalAmounts
+  };
+}
+
 export function isInvestmentLinkedToArchivedGoal(choice, goals = []) {
   const [kind, id] = String(choice || "").split(":");
   if (!id) return false;

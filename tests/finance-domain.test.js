@@ -29,7 +29,8 @@ import {
   renderStatementPreview,
   renderTransactions,
   setTransactionsAccount,
-  setTransactionsMonth
+  setTransactionsMonth,
+  setTransactionTab
 } from "../src/modules/transactions.js";
 import {
   applyRememberedStatementCategories,
@@ -39,6 +40,72 @@ import {
 import { lockIncome } from "../src/lib/income-privacy.js";
 import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
+import { calculateOverviewAllocationDetails } from "../src/models/goals.js";
+
+test("overview breakdown reconciles shared goal allocations and includes emergency assets once", () => {
+  const bank = { id: "bank-asset", financial_account_id: "bank", asset_type: "savings_account", current_value: 1000.01 };
+  const fund = { id: "fund-asset", investment_holding_id: "fund", asset_type: "mutual_fund", current_value: 200.01 };
+  const deposit = { id: "deposit-asset", financial_account_id: "deposit", asset_type: "fd", current_value: 200 };
+  const retirement = { id: "retirement-asset", retirement_account_id: "retirement", asset_type: "epf", current_value: 300 };
+  const goals = [
+    { id: "emergency", name: "Emergency Fund", category: "emergency_fund", status: "active", target_amount: 2000,
+      current_amount: 250, linked_assets: [{ ...bank, allocation_percent: 25 }] },
+    { id: "later", name: "<Future>", wealth_type: "uncommitted", status: "archived",
+      linked_assets: [{ ...bank, allocation_percent: 50 }] },
+    { id: "home", name: "Home", wealth_type: "planned", status: "active", target_amount: 1000,
+      current_amount: 250, linked_assets: [{ ...fund, allocation_percent: 50 }, { ...retirement, allocation_percent: 50 }] }
+  ];
+  const data = {
+    accounts: [
+      { id: "bank", account_type: "savings_account", balance_type: "asset", balance: 1000.01 },
+      { id: "deposit", account_type: "fd", balance_type: "asset", balance: 200 },
+      { id: "other", account_type: "other", balance_type: "asset", balance: 100 },
+      { id: "broker", account_type: "brokerage", balance_type: "asset", balance: 9999 }
+    ],
+    holdings: [{ id: "fund", quantity: 1, current_price: 200.01 }],
+    retirementAccounts: [{ id: "retirement", balance: 300 }],
+    liabilities: [{ outstanding_principal: 100 }],
+    goalAssetValues: [bank, fund, deposit, retirement],
+    goals
+  };
+  const allocation = calculateOverviewAllocationDetails(data);
+  assert.equal(allocation.total, 1700.02);
+  assert.equal(allocation.planned, 500.01);
+  assert.equal(allocation.uncommitted, 1200.01);
+  assert.equal(allocation.unallocated, 700);
+  assert.equal(allocation.emergency, 250);
+  assert.equal(Math.round((allocation.planned + allocation.uncommitted) * 100), Math.round(allocation.total * 100));
+  const html = renderDashboard({ demo: false, data });
+  assert.match(html, /Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹1,700\.02/);
+  assert.match(html, /Assets \(including Emergency Fund\)<\/span><strong class="positive-text">₹1,500\.02/);
+  assert.match(html, /Retirement Fund<\/span><strong class="positive-text">₹300/);
+  assert.match(html, /Outstanding Liabilities<\/span><strong class="negative-text">−₹100/);
+  assert.match(html, /Emergency Fund \(included in other categories\)<\/span><strong class="">₹250/);
+  assert.match(html, /Total goal-eligible wealth<\/span>\s*<strong>₹1,700\.02/);
+  assert.match(html, /&lt;Future&gt;<\/span><strong class="">₹500\.01/);
+  assert.match(html, /Not allocated to any goal<\/span><strong class="positive-text">₹700/);
+  assert.match(html, /not necessarily available cash/);
+  assert.doesNotMatch(html, /₹\s*₹/);
+});
+
+test("overview allocation handles empty, overallocated, and sub-paise shares", () => {
+  assert.deepEqual(calculateOverviewAllocationDetails({}), {
+    total: 0, planned: 0, uncommitted: 0, unallocated: 0, emergency: 0, goalAmounts: []
+  });
+  const asset = { id: "a", asset_type: "savings_account", current_value: 0.01 };
+  const goals = [
+    { name: "One", linked_assets: [{ id: "a", allocation_percent: 80 }] },
+    { name: "Two", wealth_type: "uncommitted", linked_assets: [{ id: "a", allocation_percent: 80 }] }
+  ];
+  const result = calculateOverviewAllocationDetails({ goalAssetValues: [asset, asset], goals });
+  assert.equal(result.total, 0.01);
+  assert.equal(result.planned + result.uncommitted, 0.01);
+  assert.equal(result.unallocated, 0);
+  assert.equal(result.goalAmounts.reduce((sum, item) => sum + item.amount, 0), 0.01);
+  const html = renderDashboard({ demo: false, data: { liabilities: [{ outstanding_principal: 10 }] } });
+  assert.match(html, /metric-box-value negative-text">−₹10/);
+  assert.doesNotMatch(html, /₹\s*₹/);
+});
 
 test("wealth overview uses existing net worth and shared allocation calculations", () => {
   const data = {
@@ -768,15 +835,19 @@ test("editing legacy policies preserves saved details without requiring new fiel
   assert.throws(() => buildProtectionPolicyRecord(values), /frequency/i);
 });
 
-test("dashboard separates emergency and retirement funds from other assets", () => {
+test("dashboard includes emergency funding in assets and separates retirement", () => {
   const html = renderDashboard({
     demo: false,
     data: {
-      accounts: [{ name: "Savings", balance_type: "asset", account_type: "savings_account", balance: 100000 }],
+      accounts: [{ id: "savings", name: "Savings", balance_type: "asset", account_type: "savings_account", balance: 100000 }],
       holdings: [{ name: "Index fund", quantity: 100, current_price: 500, average_price: 400 }],
       retirementAccounts: [
-        { name: "EPF", account_type: "epf", balance: 20000 },
+        { id: "epf", name: "EPF", account_type: "epf", balance: 20000 },
         { name: "NPS", account_type: "nps", balance: 5000 }
+      ],
+      goalAssetValues: [
+        { id: "savings-asset", financial_account_id: "savings", asset_type: "savings_account", current_value: 100000 },
+        { id: "epf-asset", retirement_account_id: "epf", asset_type: "epf", current_value: 20000 }
       ],
       liabilities: [{ outstanding_principal: 10000 }],
       protectionPolicies: [],
@@ -787,8 +858,8 @@ test("dashboard separates emergency and retirement funds from other assets", () 
         target_amount: 50000,
         current_amount: 27000,
         linked_assets: [
-          { asset_type: "savings_account", contribution_value: 20000 },
-          { asset_type: "epf", contribution_value: 7000 }
+          { id: "savings-asset", asset_type: "savings_account", allocation_percent: 20, contribution_value: 20000 },
+          { id: "epf-asset", asset_type: "epf", allocation_percent: 35, contribution_value: 7000 }
         ]
       }, {
         name: "Emergency reserve",
@@ -796,7 +867,7 @@ test("dashboard separates emergency and retirement funds from other assets", () 
         status: "active",
         target_amount: 40000,
         current_amount: 15000,
-        linked_assets: [{ asset_type: "savings_account", contribution_value: 15000 }]
+        linked_assets: [{ id: "savings-asset", asset_type: "savings_account", allocation_percent: 15, contribution_value: 15000 }]
       }],
       cashflow: [],
       netWorthSnapshots: [],
@@ -804,17 +875,16 @@ test("dashboard separates emergency and retirement funds from other assets", () 
     }
   });
 
-  assert.match(html, /Assets<\/span><strong>₹1,15,000<\/strong>/);
-  assert.match(html, /Emergency fund<\/span><strong>₹35,000<\/strong>/);
-  assert.match(html, /Retirement fund<\/span><strong>₹25,000<\/strong>/);
-  assert.match(html, /Net worth<\/span><strong>₹1,65,000<\/strong>/);
-  assert.match(html, /This month/);
+  assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹1,50,000/);
+  assert.match(html, /Emergency Fund \(included in other categories\)<\/span><strong class="">₹35,000/);
+  assert.match(html, /Retirement Fund<\/span><strong class="positive-text">₹25,000/);
+  assert.match(html, /metric-box-label">Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹1,65,000/);
   assert.doesNotMatch(html, /Protection summary|Tracked assets|Month-over-month/);
   assert.doesNotMatch(html, /Goal progress<\/span><strong>/);
   assert.doesNotMatch(html, /Monthly expenses<\/span><strong>/);
 
   const demo = renderDashboard({ demo: true });
-  assert.match(demo, /Monthly snapshot/);
+  assert.match(demo, /metric-box-label">Assets/);
   assert.doesNotMatch(demo, /chart-wrap|date-range|Asset allocation|A small insight/);
 });
 
@@ -1145,6 +1215,35 @@ test("expense transaction history can be filtered by statement account tabs", ()
   assert.match(hdfcOnly, /HDFC grocery/);
   assert.match(hdfcOnly, /data-transaction-account-row="ICICI" hidden><td>/);
   setTransactionsAccount(null);
+});
+
+test("bank account tabs remain available across months and show only bank transactions", () => {
+  const data = {
+    transactionsAvailable: true,
+    transactions: [
+      { id: "bank", transaction_date: "2026-12-10", description: "Synthetic debit", account_label: "hdfc bank - 1234", direction: "debit", amount: 100, category: "groceries" },
+      { id: "other", transaction_date: "2027-01-01", description: "Other bank", account_label: "Other - 5678", direction: "debit", amount: 200, category: "fuel" },
+      { id: "quick", source: "quick", transaction_date: "2026-12-10", description: "Quick record", account_label: "Quick Add", direction: "debit", amount: 300, transaction_type: "expense", category: "fuel" },
+      { id: "linked", source: "quick", statement_transaction_id: "bank", transaction_date: "2026-12-10", description: "Linked quick", account_label: "Quick Add", direction: "debit", amount: 100, transaction_type: "expense", category: "groceries" }
+    ]
+  };
+  setTransactionsMonth("2026-12");
+  setTransactionsAccount("hdfc bank - 1234");
+  setTransactionTab("all");
+  try {
+    const html = renderTransactions({ data, demo: false });
+    assert.match(html, /data-transaction-tab="all" aria-pressed="true"/);
+    assert.match(html, /data-transaction-tab-content="all">/);
+    assert.match(html, /data-transaction-account="hdfc bank - 1234" aria-pressed="true">HDFC Bank - 1234<span>1<\/span>/);
+    assert.match(html, /Other - 5678<span>0<\/span>/);
+    assert.doesNotMatch(html, /data-transaction-account="Quick Add"/);
+    assert.equal((html.match(/data-quick-transaction/g) || []).length, 1);
+    assert.match(html, /To review <span class="badge">1<\/span>/);
+  } finally {
+    setTransactionsAccount(null);
+    setTransactionsMonth("latest");
+    setTransactionTab("classified");
+  }
 });
 
 test("statement review classifies transactions and supports investment asset creation", () => {

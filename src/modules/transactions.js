@@ -12,6 +12,7 @@ import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goal
 
 let selectedMonth = "latest";
 let selectedTransactionAccount = null;
+let selectedTransactionTab = "classified";
 let transactionWorkspaceData = null;
 let quickMatchPage = 0;
 let quickMatchFilter = null;
@@ -42,6 +43,10 @@ export function getTransactionClassification(transaction) {
 
 export function setTransactionsAccount(accountLabel) {
   selectedTransactionAccount = accountLabel || null;
+}
+
+export function setTransactionTab(tab) {
+  if (["classified", "all", "irrelevant"].includes(tab)) selectedTransactionTab = tab;
 }
 
 function monthLabel(month) {
@@ -558,24 +563,22 @@ function transactionAccountLabel(transaction) {
   return String(transaction.account_label || "").trim() || "Unassigned";
 }
 
-function renderTransactionAccountTabs(transactions, accountLabels, linkedQuickEntries = new Map()) {
+function displayAccountLabel(label) {
+  const match = /^(.*?)\s*-\s*([a-z0-9]{4})$/i.exec(label);
+  const bank = match && banks.find((item) => item.name.toLocaleLowerCase() === match[1].toLocaleLowerCase());
+  return bank ? `${bank.name} - ${match[2]}` : label;
+}
+
+function renderTransactionAccountTabs(transactions, accountLabels) {
   const counts = new Map();
-  let quickAddCount = 0;
   for (const transaction of transactions) {
-    if (transaction.source === "quick" && !linkedQuickEntries.has(transaction.id)) {
-      quickAddCount++;
-    } else {
-      const label = transactionAccountLabel(transaction);
-      counts.set(label, (counts.get(label) || 0) + 1);
-    }
+    const label = transactionAccountLabel(transaction);
+    counts.set(label, (counts.get(label) || 0) + 1);
   }
   const tabs = [
     { label: "All accounts", value: "", count: transactions.length },
-    ...accountLabels.map((label) => ({ label, value: label, count: counts.get(label) || 0 }))
+    ...accountLabels.map((label) => ({ label: displayAccountLabel(label), value: label, count: counts.get(label) || 0 }))
   ];
-  if (quickAddCount > 0 || transactions.some((t) => t.source === "quick")) {
-    tabs.push({ label: "Quick Add", value: "quick", count: quickAddCount });
-  }
   return `<div class="transaction-account-tabs" role="group" aria-label="Filter transaction history by account">
     ${tabs.map(({ label, value, count }) => `<button class="transaction-account-tab" type="button" data-transaction-account="${escapeHtml(value)}" aria-pressed="${String((selectedTransactionAccount || "") === value)}">${escapeHtml(label)}<span>${count}</span></button>`).join("")}
   </div>`;
@@ -635,11 +638,10 @@ export function renderTransactions({ data, demo }) {
   
   // Separate Quick Add transactions that don't have a matched statement
   const unmatchedQuickTransactions = filtered.filter((transaction) => transaction.source === "quick"
-    && !linkedQuickEntries.has(transaction.id));
+    && !statementIds.has(transaction.statement_transaction_id));
   
   // Bank statement transactions (excluding linked quick entries)
-  const bankTransactions = filtered.filter((transaction) => transaction.source !== "quick"
-    || !linkedQuickEntries.has(transaction.statement_transaction_id));
+  const bankTransactions = filtered.filter((transaction) => transaction.source !== "quick");
   
   // All displayable transactions (bank + unmatched quick)
   const displayTransactions = [...bankTransactions, ...unmatchedQuickTransactions];
@@ -648,7 +650,7 @@ export function renderTransactions({ data, demo }) {
   const irrelevantTransactions = displayTransactions.filter((transaction) => getTransactionClassification(transaction) === "irrelevant");
   const toReviewTransactions = unmatchedQuickTransactions.filter((transaction) => getTransactionClassification(transaction) !== "irrelevant");
   const allAccountsTransactions = bankTransactions.filter((transaction) => getTransactionClassification(transaction) !== "irrelevant");
-  const accountLabels = [...new Set(bankTransactions.map(transactionAccountLabel))]
+  const accountLabels = [...new Set(allTransactions.filter((transaction) => transaction.source !== "quick").map(transactionAccountLabel))]
     .sort((left, right) => left.localeCompare(right, "en-IN", { sensitivity: "base" }));
   if (selectedTransactionAccount && !accountLabels.includes(selectedTransactionAccount)) {
     selectedTransactionAccount = null;
@@ -700,9 +702,9 @@ export function renderTransactions({ data, demo }) {
         </div>
 
         <div class="activity-tabs-wrapper transaction-tabs-container">
-          <button class="activity-tab active" data-transaction-tab="classified">To review <span class="badge">${toReviewTransactions.length}</span></button>
-          <button class="activity-tab" data-transaction-tab="all">All accounts</button>
-          <button class="activity-tab" data-transaction-tab="irrelevant">Excluded</button>
+          <button class="activity-tab${selectedTransactionTab === "classified" ? " active" : ""}" type="button" data-transaction-tab="classified" aria-pressed="${selectedTransactionTab === "classified"}">To review <span class="badge">${toReviewTransactions.length}</span></button>
+          <button class="activity-tab${selectedTransactionTab === "all" ? " active" : ""}" type="button" data-transaction-tab="all" aria-pressed="${selectedTransactionTab === "all"}">All accounts</button>
+          <button class="activity-tab${selectedTransactionTab === "irrelevant" ? " active" : ""}" type="button" data-transaction-tab="irrelevant" aria-pressed="${selectedTransactionTab === "irrelevant"}">Excluded</button>
         </div>
 
         <div class="search-filter-row">
@@ -719,7 +721,7 @@ export function renderTransactions({ data, demo }) {
         </div>
 
         <div class="transactions-table-wrapper">
-          <div class="tab-content" data-transaction-tab-content="classified" style="display: block;">
+          <div class="tab-content" data-transaction-tab-content="classified"${selectedTransactionTab === "classified" ? "" : " hidden"}>
             ${renderTransactionsTable(
               toReviewTransactions,
               data.liabilities || [],
@@ -728,14 +730,15 @@ export function renderTransactions({ data, demo }) {
               data.retirementAccounts || [],
               data.goals || [],
               data.investmentRetirementAvailable === true,
-              selectedTransactionAccount,
+              null,
               data.incomeCategoriesAvailable !== false,
               linkedQuickEntries,
               splitAllocations,
               possibleDuplicates
             )}
           </div>
-          <div class="tab-content" data-transaction-tab-content="all" style="display: none;">
+          <div class="tab-content" data-transaction-tab-content="all"${selectedTransactionTab === "all" ? "" : " hidden"}>
+            ${renderTransactionAccountTabs(allAccountsTransactions, accountLabels)}
             ${renderTransactionsTable(
               allAccountsTransactions,
               data.liabilities || [],
@@ -751,7 +754,7 @@ export function renderTransactions({ data, demo }) {
               possibleDuplicates
             )}
           </div>
-          <div class="tab-content" data-transaction-tab-content="irrelevant" style="display: none;">
+          <div class="tab-content" data-transaction-tab-content="irrelevant"${selectedTransactionTab === "irrelevant" ? "" : " hidden"}>
             ${irrelevantTransactions.length > 0 ? renderTransactionsTable(
               irrelevantTransactions,
               data.liabilities || [],
@@ -760,7 +763,7 @@ export function renderTransactions({ data, demo }) {
               data.retirementAccounts || [],
               data.goals || [],
               data.investmentRetirementAvailable === true,
-              selectedTransactionAccount,
+              null,
               data.incomeCategoriesAvailable !== false,
               linkedQuickEntries,
               splitAllocations,
@@ -841,7 +844,7 @@ export function renderStatementImportResult({ scanned, inserted, duplicates, dup
     const isCredit = transaction.direction === "credit";
     const existing = transaction.existing;
     return `<tr>
-      <td><input type="checkbox" data-add-skipped="${index}" aria-label="Add statement entry ${index + 1} as a separate transaction"></td>
+      <td><label class="statement-duplicate-check"><input type="checkbox" data-add-skipped="${index}" aria-label="Add statement entry ${index + 1} as a separate transaction"></label></td>
       <td>${isCredit ? maskedIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td>
       <td>${isCredit ? maskedIncome(transaction.description) : escapeHtml(transaction.description)}</td>
       <td>${isCredit ? "Credit" : "Debit"}</td>
@@ -854,7 +857,7 @@ export function renderStatementImportResult({ scanned, inserted, duplicates, dup
     <p class="statement-preview-meta" role="status">Scanned ${scanned}; added ${inserted}; skipped ${duplicates} duplicate${duplicates !== 1 ? 's' : ''}.</p>
     ${reviewQuickMatches ? '<p class="statement-upload-note">Check Expenses for Quick Add matches that need to be reviewed.</p>' : ""}
     ${duplicates ? `<p class="statement-upload-note">These entries matched previously imported bank transactions, not Quick Add entries. Select an entry only if it represents a separate transaction; adding it will affect your balances and totals.</p>
-    <div class="statement-preview-table"><table><thead><tr><th>Add separately</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>EXISTING BANK ENTRY</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+    <div class="statement-preview-table statement-duplicates"><table class="data-table"><thead><tr><th>Add</th><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th><th>EXISTING BANK ENTRY</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
     <p class="statement-preview-error" role="alert" hidden></p>` : ""}
     <div class="statement-preview-footer">${duplicates ? '<button class="primary-button" type="button" data-statement-action="add-skipped">Add selected separately</button>' : ""}<button class="secondary-button" type="button" data-statement-action="close">Done</button></div>
   </div>`;

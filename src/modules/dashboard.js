@@ -2,7 +2,7 @@ import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseM
 import { calculateNetWorth, summarizeProtectionPolicies } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
-import { calculateOverviewWealthAllocation, getEmergencyFund, isActivePlanningGoal } from "../models/goals.js";
+import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
 import { renderFinancialHealth, renderCompactHealthCard } from "./financial-health.js";
 import { formatGoalName } from "../lib/name-formatting.js";
 import { renderDemoGuide } from "./demo-guide.js";
@@ -30,9 +30,9 @@ function renderDemoDashboard() {
     ]
   };
   
-  const totalWealth = 12500000;
-  const plannedWealth = 8000000;
-  const uncommittedWealth = 4500000;
+  const totalWealth = 1250000;
+  const plannedWealth = 800000;
+  const uncommittedWealth = 450000;
   const plannedPercent = Math.round(plannedWealth / totalWealth * 100);
   const uncommittedPercent = 100 - plannedPercent;
   
@@ -53,7 +53,28 @@ function renderDemoDashboard() {
           </div>
           <div class="metric-box-icon-wrapper">${icons.card}</div>
           <div class="metric-box-label">Net Worth</div>
-          <div class="metric-box-value">₹12,50,000</div>
+          <div class="metric-box-value positive-text">₹12,50,000</div>
+          <details class="overview-breakdown">
+            <summary>View breakdown</summary>
+            ${overviewRow("Assets (including Emergency Fund)", 1000000, "positive-text")}
+            ${overviewRow("Retirement Fund", 350000, "positive-text")}
+            ${overviewRow("Outstanding Liabilities", -100000, "negative-text")}
+          </details>
+        </div>
+
+        <div class="metric-box">
+          <div class="metric-box-header"></div>
+          <div class="metric-box-icon-wrapper">${icons.investments}</div>
+          <div class="metric-box-label">Assets</div>
+          <div class="metric-box-value positive-text">₹10,00,000</div>
+          <details class="overview-breakdown">
+            <summary>View breakdown</summary>
+            ${overviewRow("Savings & Bank Balances", 500000)}
+            ${overviewRow("Investments", 400000)}
+            ${overviewRow("Emergency Fund (included in other categories)", 150000)}
+            ${overviewRow("Other Assets", 100000)}
+            <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
+          </details>
         </div>
         
         <div class="metric-box">
@@ -111,10 +132,20 @@ function renderDemoDashboard() {
             <strong>₹4,50,000 (${uncommittedPercent}%)</strong>
           </div>
           <div class="wealth-total-row">
-            <span>Total wealth</span>
+            <span>Total goal-eligible wealth</span>
             <strong>₹12,50,000</strong>
           </div>
         </div>
+        <details class="overview-breakdown wealth-breakdown">
+          <summary>View wealth allocation</summary>
+          <h4>Planned Wealth</h4>
+          ${overviewRow("Home", 650000)}
+          ${overviewRow("Emergency Fund", 150000)}
+          <h4>Uncommitted Wealth</h4>
+          ${overviewRow("Not allocated to any goal", 450000, "positive-text")}
+          ${overviewRow("Available for future goal allocation", 450000, "positive-text")}
+          <p class="overview-breakdown-note">Unallocated value is not necessarily available cash.</p>
+        </details>
       </section>
       
       <section class="card goals-card">
@@ -127,12 +158,12 @@ function renderDemoDashboard() {
               <span class="goal-item-icon">🏠</span>
               <div class="goal-item-text">
                 <strong>Home</strong>
-                <span class="goal-item-amount">₹40,00,000 of ₹80,00,000</span>
+                <span class="goal-item-amount">₹6,50,000 of ₹80,00,000</span>
               </div>
             </div>
             <div class="goal-item-right">
-              ${progressBar(50)}
-              <span class="goal-item-percent">50%</span>
+              ${progressBar(8)}
+              <span class="goal-item-percent">8%</span>
               <button class="goal-item-nav" data-page="goals">${icons.arrow}</button>
             </div>
           </div>
@@ -203,6 +234,11 @@ export function renderWealthAllocation(allocation) {
   </div>`;
 }
 
+function overviewRow(label, amount, tone = "") {
+  const formatted = amount < 0 ? `−${preciseMoney(-amount)}` : preciseMoney(amount);
+  return `<div class="overview-breakdown-row"><span>${escapeHtml(label)}</span><strong class="${tone}">${formatted}</strong></div>`;
+}
+
 function renderPrivateDashboard(data) {
   const {
     accounts = [],
@@ -211,24 +247,42 @@ function renderPrivateDashboard(data) {
     retirementAccounts = [],
     cashflow = [],
     liabilities = [],
-    protectionPolicies = [],
-    netWorthSnapshots = []
+    goalAssetValues = []
   } = data;
   const netWorth = calculateNetWorth({ accounts, holdings, retirementAccounts, liabilities });
-  const protection = summarizeProtectionPolicies(protectionPolicies);
   const activeGoals = goals.filter(isActivePlanningGoal);
-  const retirementFund = retirementAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
-  const { goals: emergencyGoals, amount: emergencyFund } = getEmergencyFund(goals);
-  const wealthAllocation = calculateOverviewWealthAllocation({ accounts, holdings, retirementAccounts, goals }, netWorth.totalAssets);
+  const retirementFund = Math.round(retirementAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0) * 100) / 100;
+  const assets = Math.round((netWorth.totalAssets - retirementFund) * 100) / 100;
+  const assetAccounts = accounts.filter((account) => account.balance_type === "asset"
+    && !["brokerage", "epf", "nps"].includes(account.account_type));
+  const savingsAccounts = assetAccounts.filter((account) => ["bank", "savings_account", "current_account"].includes(account.account_type));
+  const investmentAccounts = assetAccounts.filter((account) => ["rd", "fd"].includes(account.account_type));
+  const otherAccounts = assetAccounts.filter((account) => !["bank", "savings_account", "current_account", "rd", "fd"].includes(account.account_type));
+  const accountTotal = (items) => items.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
+  const savings = accountTotal(savingsAccounts);
+  const investments = accountTotal(investmentAccounts) + holdings.reduce((sum, holding) => (
+    sum + (Number(holding.quantity) || 0) * (Number(holding.current_price ?? holding.average_price) || 0)
+  ), 0);
+  const otherAssets = accountTotal(otherAccounts);
+  const accountIds = new Set(assetAccounts.map((account) => account.id));
+  const holdingIds = new Set(holdings.map((holding) => holding.id));
+  const nonRetirementGoalAssets = goalAssetValues.filter((asset) => (
+    (asset.financial_account_id && accountIds.has(asset.financial_account_id))
+    || (asset.investment_holding_id && holdingIds.has(asset.investment_holding_id))
+  ));
+  const emergencyFund = calculateOverviewAllocationDetails({ goalAssetValues: nonRetirementGoalAssets, goals }).emergency;
+  const wealthAllocation = calculateOverviewAllocationDetails({ goalAssetValues, goals });
   const now = new Date();
   const currentCashflow = cashflow.find((period) => {
     const periodDate = new Date(`${period.period_start}T00:00:00`);
     return periodDate.getFullYear() === now.getFullYear() && periodDate.getMonth() === now.getMonth();
   });
   
-  const totalWealth = wealthAllocation.planned + wealthAllocation.uncommitted;
+  const totalWealth = wealthAllocation.total;
   const plannedPercent = totalWealth > 0 ? Math.round(wealthAllocation.planned / totalWealth * 100) : 0;
-  const uncommittedPercent = 100 - plannedPercent;
+  const uncommittedPercent = totalWealth > 0 ? 100 - plannedPercent : 0;
+  const plannedGoals = wealthAllocation.goalAmounts.filter(({ goal }) => goalWealthType(goal) === "planned");
+  const uncommittedGoals = wealthAllocation.goalAmounts.filter(({ goal }) => goalWealthType(goal) === "uncommitted");
   
   const goalRows = activeGoals.slice(0, 2).map((goal) => {
     const target = Math.max(0, Number(goal.target_amount) || 0);
@@ -240,7 +294,7 @@ function renderPrivateDashboard(data) {
         <span class="goal-item-icon">${categoryIcon}</span>
         <div class="goal-item-text">
           <strong>${escapeHtml(formatGoalName(goal.name))}</strong>
-          <span class="goal-item-amount">₹${money(current)} of ₹${money(target)}</span>
+          <span class="goal-item-amount">${preciseMoney(current)} of ${preciseMoney(target)}</span>
         </div>
       </div>
       <div class="goal-item-right">
@@ -268,7 +322,28 @@ function renderPrivateDashboard(data) {
           </div>
           <div class="metric-box-icon-wrapper">${icons.card}</div>
           <div class="metric-box-label">Net Worth</div>
-          <div class="metric-box-value">${money(netWorth.netWorth)}</div>
+          <div class="metric-box-value ${netWorth.netWorth < 0 ? "negative-text" : "positive-text"}">${netWorth.netWorth < 0 ? `−${preciseMoney(-netWorth.netWorth)}` : preciseMoney(netWorth.netWorth)}</div>
+          <details class="overview-breakdown">
+            <summary>View breakdown</summary>
+            ${overviewRow("Assets (including Emergency Fund)", assets, "positive-text")}
+            ${overviewRow("Retirement Fund", retirementFund, "positive-text")}
+            ${overviewRow("Outstanding Liabilities", -netWorth.totalLiabilities, "negative-text")}
+          </details>
+        </div>
+
+        <div class="metric-box">
+          <div class="metric-box-header"></div>
+          <div class="metric-box-icon-wrapper">${icons.investments}</div>
+          <div class="metric-box-label">Assets</div>
+          <div class="metric-box-value positive-text">${preciseMoney(assets)}</div>
+          <details class="overview-breakdown">
+            <summary>View breakdown</summary>
+            ${savingsAccounts.length ? overviewRow("Savings & Bank Balances", savings) : ""}
+            ${investmentAccounts.length || holdings.length ? overviewRow("Investments", investments) : ""}
+            ${goals.some((goal) => goal.status === "active" && isEmergencyGoal(goal)) ? overviewRow("Emergency Fund (included in other categories)", emergencyFund) : ""}
+            ${otherAccounts.length ? overviewRow("Other Assets", otherAssets) : ""}
+            <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
+          </details>
         </div>
         
         <div class="metric-box">
@@ -318,18 +393,28 @@ function renderPrivateDashboard(data) {
           <div class="wealth-info-row">
             <span class="wealth-dot" style="background: var(--warning);"></span>
             <span>Planned wealth</span>
-            <strong>₹${money(wealthAllocation.planned)} (${plannedPercent}%)</strong>
+            <strong>${preciseMoney(wealthAllocation.planned)} (${plannedPercent}%)</strong>
           </div>
           <div class="wealth-info-row">
             <span class="wealth-dot" style="background: var(--accent);"></span>
             <span>Uncommitted wealth</span>
-            <strong>₹${money(wealthAllocation.uncommitted)} (${uncommittedPercent}%)</strong>
+            <strong>${preciseMoney(wealthAllocation.uncommitted)} (${uncommittedPercent}%)</strong>
           </div>
           <div class="wealth-total-row">
-            <span>Total wealth</span>
-            <strong>₹${money(totalWealth)}</strong>
+            <span>Total goal-eligible wealth</span>
+            <strong>${preciseMoney(totalWealth)}</strong>
           </div>
         </div>
+        <details class="overview-breakdown wealth-breakdown">
+          <summary>View wealth allocation</summary>
+          <h4>Planned Wealth</h4>
+          ${plannedGoals.length ? plannedGoals.map(({ goal, amount }) => overviewRow(formatGoalName(goal.name), amount)).join("") : '<p class="overview-breakdown-note">No planned goals.</p>'}
+          <h4>Uncommitted Wealth</h4>
+          ${uncommittedGoals.map(({ goal, amount }) => overviewRow(formatGoalName(goal.name), amount)).join("")}
+          ${overviewRow("Not allocated to any goal", wealthAllocation.unallocated, "positive-text")}
+          ${overviewRow("Available for future goal allocation", wealthAllocation.unallocated, "positive-text")}
+          <p class="overview-breakdown-note">Goal classifications are preserved, including archived goals. Unallocated value is not necessarily available cash.</p>
+        </details>
       </section>
       
       <section class="card goals-card">

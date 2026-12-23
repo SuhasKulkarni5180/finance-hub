@@ -17,6 +17,7 @@ import {
   getTransactionClassification,
   setTransactionsAccount,
   setTransactionsMonth,
+  setTransactionTab,
   setQuickMatchPage,
   setQuickMatchFilter
 } from "../modules/transactions.js";
@@ -636,9 +637,10 @@ async function saveStatement(dialog) {
     const scanned = pendingImport.scanned || pendingImport.rows.length;
     const hasQuickEntries = (getTransactionWorkspaceData()?.transactions || []).some((transaction) => transaction.source === "quick");
     const message = `Scanned ${scanned}; added ${result.inserted}; skipped ${result.duplicates} duplicates.${hasQuickEntries ? " Check Expenses for possible Quick Add matches." : ""}`;
+    setTransactionsAccount(pendingImport.accountLabel);
+    setTransactionsMonth(pendingImport.rows.map((row) => row.transaction_date.slice(0, 7)).sort().at(-1) || "all");
+    setTransactionTab("all");
     pendingImport = null;
-    setTransactionsAccount(null);
-    setTransactionsMonth("latest");
     if (result.duplicates) {
       pendingSkippedImport = { records: result.freshRecords, owner: importOwner };
       dialog.dataset.importComplete = "true";
@@ -687,6 +689,9 @@ async function addSelectedSkippedTransactions(dialog) {
   button.disabled = true;
   try {
     await addSkippedBankTransactions(records, pendingSkippedImport.owner);
+    setTransactionsAccount(records[0].account_label);
+    setTransactionsMonth(records.map((record) => record.transaction_date.slice(0, 7)).sort().at(-1) || "all");
+    setTransactionTab("all");
     pendingSkippedImport = null;
     dialog.close();
     document.dispatchEvent(new CustomEvent("financehub:refresh"));
@@ -1169,18 +1174,12 @@ export function initializeTransactionRoutes() {
     if (accountTab) {
       const selectedAccount = accountTab.dataset.transactionAccount;
       setTransactionsAccount(selectedAccount);
-      document.querySelectorAll("[data-transaction-account]").forEach((tab) => {
+      const accountPanel = accountTab.closest('[data-transaction-tab-content="all"]');
+      accountPanel.querySelectorAll("[data-transaction-account]").forEach((tab) => {
         tab.setAttribute("aria-pressed", String(tab.dataset.transactionAccount === selectedAccount));
       });
-      document.querySelectorAll("[data-transaction-account-row]").forEach((row) => {
-        const isQuickTransaction = row.closest("[data-quick-transaction]");
-        if (!selectedAccount) {
-          row.hidden = false;
-        } else if (selectedAccount === "quick") {
-          row.hidden = !isQuickTransaction;
-        } else {
-          row.hidden = isQuickTransaction || row.dataset.transactionAccountRow !== selectedAccount;
-        }
+      accountPanel.querySelectorAll("[data-transaction-account-row]").forEach((row) => {
+        row.hidden = Boolean(selectedAccount && row.dataset.transactionAccountRow !== selectedAccount);
       });
       return;
     }
@@ -1235,23 +1234,20 @@ export function initializeTransactionRoutes() {
     }
   }, true);
 
-  // Handle tab switching for transaction tabs
   document.addEventListener("click", (event) => {
     const tab = event.target.closest("[data-transaction-tab]");
     if (!tab) return;
 
     const tabName = tab.dataset.transactionTab;
-    const container = document.querySelector(".transaction-tabs-container");
+    const container = tab.closest(".activity-main");
     if (!container) return;
-
-    // Update active tab
+    setTransactionTab(tabName);
     container.querySelectorAll("[data-transaction-tab]").forEach((t) => {
       t.classList.toggle("active", t === tab);
+      t.setAttribute("aria-pressed", String(t === tab));
     });
-
-    // Show/hide content
     container.querySelectorAll("[data-transaction-tab-content]").forEach((content) => {
-      content.classList.toggle("hidden", content.dataset.transactionTabContent !== tabName);
+      content.hidden = content.dataset.transactionTabContent !== tabName;
     });
   });
 
@@ -1281,7 +1277,7 @@ export function initializeTransactionRoutes() {
       data.incomeCategoriesAvailable = transactionState.incomeCategoriesAvailable;
       const mainContent = document.querySelector("#main-content");
       if (mainContent) {
-        mainContent.innerHTML = renderTransactions(data);
+        mainContent.innerHTML = renderTransactions({ data, demo: false });
       }
     } catch (error) {
       console.error("Could not refresh transactions:", error);

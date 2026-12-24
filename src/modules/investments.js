@@ -250,9 +250,9 @@ function renderInvestmentPage(data, demo) {
   const demoAssetsValue = demo
     ? demoHoldings.reduce((sum, holding) => sum + holdingMetrics(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
     : 0;
-  const totalAssetValue = liquidAssets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
-  const liquidAssetCount = liquidAssets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
-  const assetCaption = liquidAssetCount === 0 ? "No liquid assets" : `${liquidAssetCount} bank ${liquidAssetCount === 1 ? "account" : "accounts"}`;
+  const totalAssetValue = assets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
+  const assetCount = assets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
+  const assetCaption = assetCount === 0 ? "No assets" : `${assetCount} tracked ${assetCount === 1 ? "asset" : "assets"}`;
   const descriptor = demo
     ? "Illustrative holdings and returns. Connect Zerodha or add investments in your private workspace."
     : "Track savings, deposits, mutual funds, and stocks. Savings accounts can be kept without a goal. Retirement accounts are shown separately in Retirement.";
@@ -268,7 +268,7 @@ function renderInvestmentPage(data, demo) {
   })}
     ${label ? `<div class="page-meta">${label}</div>` : ""}
     ${metricGrid([
-      metricCard("Liquid assets", money(totalAssetValue), assetCaption),
+      metricCard("Total Investments", money(totalAssetValue), assetCaption),
       metricCard("Broker holdings", money(holdingsValue), `${holdings.length} funds and stocks`),
       metricCard("Broker returns", `${totalPnl >= 0 ? "+" : "−"}${money(Math.abs(totalPnl))}`, `${totalPnl >= 0 ? "↗" : "↘"} ${returnPercent}% on synced holdings`)
     ])}

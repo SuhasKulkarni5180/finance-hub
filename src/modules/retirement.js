@@ -81,17 +81,46 @@ export function renderRetirement({ data, demo }) {
       : `<button class="link-button" type="button" data-action="edit-investment-asset" data-asset-type="${escapeHtml(account.account_type)}" data-record-id="${escapeHtml(account.id)}">Edit</button>`;
     return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td><strong>${escapeHtml(formatInvestmentName(account.name))}</strong></td><td>${escapeHtml(account.account_type.toUpperCase())}</td><td>${money(account.balance)}</td><td>${money(account.monthly_contribution || 0)}</td><td>${formatInvestmentGoalAllocations(asset)}</td><td>${action}</td></tr>`;
   });
-  const epfAccounts = accounts.filter((account) => account.account_type === "epf");
-  const epfAccountOptions = epfAccounts.map((account) => (
-    `<option value="${escapeHtml(account.id)}">${escapeHtml(formatInvestmentName(account.name))}</option>`
-  )).join("");
-
   return `${pageHeading({
     eyebrow: "Plan for the future",
     title: "Retirement",
     description: "Manage EPF and NPS accounts, contributions, and goal assignments.",
-    action: '<button class="primary-button" data-action="add-retirement-account">＋ Add EPF / NPS account</button>'
+    action: `<div class="retirement-heading-actions">
+      <button class="primary-button" type="button" data-page="epf-passbook">Upload your EPF</button>
+      <button class="primary-button" data-action="add-retirement-account">＋ Add EPF / NPS account</button>
+    </div>`
   })}
+    ${metricGrid([
+      metricCard("Retirement assets", money(balanceFor("epf") + balanceFor("nps")), `${accounts.length} tracked accounts`),
+      metricCard("EPF", money(balanceFor("epf")), "Provident fund balance"),
+      metricCard("NPS", money(balanceFor("nps")), "Pension account balance"),
+      metricCard("Monthly contributions", money(monthlyContributions), "EPF and NPS combined")
+    ])}
+    <section class="card">${sectionTitle("Retirement accounts")}${dataTable(
+      ["ACCOUNT", "TYPE", "CURRENT BALANCE", "MONTHLY CONTRIBUTION", "GOAL", "MANAGE"],
+      accountRows,
+      "Add your EPF or NPS account to see its balance here."
+    )}<p class="statement-upload-note">These EPF and NPS records are included in net worth and goal progress. Updates here are reflected across your workspace.</p></section>
+    <dialog class="finance-dialog" id="investment-asset-dialog"></dialog>`;
+}
+
+export function renderEpfPassbook({ demo, data = {} }) {
+  const heading = pageHeading({
+    eyebrow: "Retirement",
+    title: "Upload your EPF",
+    description: "Review an EPF passbook PDF and update your account balance.",
+    action: '<button class="secondary-button" type="button" data-page="retirement">Back to Retirement</button>'
+  });
+  if (demo) {
+    return `${heading}<section class="card"><p>EPF passbook uploads are available in your private workspace.</p></section>`;
+  }
+
+  cacheInvestmentAssets(data);
+  const epfAccounts = (data.retirementAccounts || []).filter((account) => account.account_type === "epf");
+  const epfAccountOptions = epfAccounts.map((account) => (
+    `<option value="${escapeHtml(account.id)}">${escapeHtml(formatInvestmentName(account.name))}</option>`
+  )).join("");
+  return `${heading}
     <section class="card statement-upload-card epf-passbook-card">
       <div><h2>Update from EPF passbook</h2><p>Review and update an existing EPF account using a downloaded passbook PDF. The file is read in this browser only.</p></div>
       <form id="epf-passbook-form" class="statement-upload-form">
@@ -105,17 +134,5 @@ export function renderRetirement({ data, demo }) {
         <button class="secondary-button" type="button" data-forget-epf-binding ${epfAccounts.length ? "" : "disabled"}>Forget saved account verification</button>
       </form>
     </section>
-    ${metricGrid([
-      metricCard("Retirement assets", money(balanceFor("epf") + balanceFor("nps")), `${accounts.length} tracked accounts`),
-      metricCard("EPF", money(balanceFor("epf")), "Provident fund balance"),
-      metricCard("NPS", money(balanceFor("nps")), "Pension account balance"),
-      metricCard("Monthly contributions", money(monthlyContributions), "EPF and NPS combined")
-    ])}
-    <section class="card">${sectionTitle("Retirement accounts")}${dataTable(
-      ["ACCOUNT", "TYPE", "CURRENT BALANCE", "MONTHLY CONTRIBUTION", "GOAL", "MANAGE"],
-      accountRows,
-      "Add your EPF or NPS account to see its balance here."
-    )}<p class="statement-upload-note">These EPF and NPS records are included in net worth and goal progress. Updates here are reflected across your workspace.</p></section>
-    <dialog class="finance-dialog" id="investment-asset-dialog"></dialog>
     <dialog class="finance-dialog" id="epf-passbook-dialog"></dialog>`;
 }

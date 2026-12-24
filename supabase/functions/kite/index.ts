@@ -11,6 +11,7 @@ import {
   syncHoldings,
   syncCoinHoldings,
 } from "../_shared/kite.ts";
+import { kiteConnectionNeedsLogin } from "../_shared/kite-connection.js";
 
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -36,12 +37,15 @@ Deno.serve(async (request: Request) => {
     if (action === "connect") {
       const { data: connection, error } = await admin
         .from("zerodha_connections")
-        .select("mode")
+        .select("mode, token_expires_at")
         .eq("user_id", user.id)
         .maybeSingle();
       if (error) throw new Error("Could not load the Zerodha connection.");
 
-      if (connection) {
+      if (connection && connection.mode !== currentMode()) {
+        throw new Error("The saved connection uses a different Kite mode. Disconnect it before changing modes.");
+      }
+      if (connection && !kiteConnectionNeedsLogin(connection)) {
         return jsonResponse(await syncHoldings(admin, user.id));
       }
 

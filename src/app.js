@@ -20,6 +20,7 @@ const pages = [
   { id: "expenses", label: "Activity" },
   { id: "wealth", label: "Wealth" },
   { id: "goals", label: "Goals" },
+  { id: "retirement", label: "Retirement" },
   { id: "health-guide", label: "Financial Health" },
   { id: "protection", label: "Protection" },
   { id: "insights", label: "Insights" },

@@ -18,13 +18,53 @@ test("demo pages omit the sample action lab while retaining Quick Add", async ()
   try {
     const { showDemoShell, showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
     showDemoShell();
-    for (const page of ["overview", "expenses", "wealth", "goals", "health-guide", "protection", "insights", "settings", "about", "install"]) {
+    for (const page of ["overview", "expenses", "wealth", "goals", "retirement", "health-guide", "protection", "insights", "settings", "about", "install"]) {
       listeners.click({ target: { closest(selector) { return selector === "[data-page]" ? { dataset: { page } } : null; } } });
       assert.doesNotMatch(app.innerHTML, /demo-action-lab|Try sample actions/);
       assert.match(app.innerHTML, /data-quick-add/);
     }
     showAuthenticatedShell({ id: "owner", email: "sample@example.invalid" }, null, { loading: true });
     assert.match(app.innerHTML, /data-quick-add/);
+  } finally {
+    await server.close();
+    for (const name of globals) {
+      const original = originals.get(name);
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    }
+  }
+});
+
+test("retirement navigation opens the EPF passbook form in the private workspace", async () => {
+  const globals = ["document", "window", "sessionStorage"];
+  const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const listeners = {};
+  const app = { innerHTML: "" };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    readyState: "loading",
+    addEventListener(name, callback) { listeners[name] = callback; },
+    querySelector(selector) { return selector === "#app" ? app : null; },
+    querySelectorAll() { return []; }
+  } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { scrollTo() {} } });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { setItem() {}, removeItem() {} } });
+  try {
+    const { showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
+    showAuthenticatedShell({ id: "owner", email: "sample@example.invalid" }, {
+      profile: { onboarding_completed_at: "2026-01-01" },
+      retirementAccounts: [{ id: "epf-1", account_type: "epf", name: "EPF", balance: 0 }]
+    });
+    const sidebar = app.innerHTML.split('<nav class="nav-list"')[1].split("</nav>")[0];
+    const mobile = app.innerHTML.split('<nav class="mobile-nav"')[1].split("</nav>")[0];
+    assert.match(sidebar, /data-page="retirement"[^>]*>[\s\S]*?<span>Retirement<\/span>/);
+    assert.match(mobile, /data-page="retirement"[^>]*>[\s\S]*?<span>Retirement<\/span>/);
+    listeners.click({ target: { closest(selector) {
+      return selector === "[data-page]" ? { dataset: { page: "retirement" } } : null;
+    } } });
+    assert.match(app.innerHTML, /id="epf-passbook-form"/);
+    assert.match(app.innerHTML, /name="passbook" type="file" accept="\.pdf,application\/pdf"/);
+    assert.match(app.innerHTML, /value="epf-1">EPF/);
   } finally {
     await server.close();
     for (const name of globals) {

@@ -33,12 +33,16 @@ export function isEmergencyGoal(goal) {
 export function isGoalAchieved(goal) {
   const target = Number(goal.target_amount);
   const current = Number(goal.current_amount);
+  if (goal.status !== "archived" && goal.current_amount !== null && goal.current_amount !== undefined
+    && goal.current_amount !== "" && Number.isFinite(target) && target > 0 && Number.isFinite(current)) {
+    return current >= target;
+  }
   return Boolean(goal.achieved_at || goal.achievement_date_unknown || goal.status === "completed"
     || (Number.isFinite(target) && target > 0 && Number.isFinite(current) && current >= target));
 }
 
 export function isActivePlanningGoal(goal) {
-  return goal.status === "active" && !isGoalAchieved(goal);
+  return (goal.status === "active" || goal.status === "completed") && !isGoalAchieved(goal);
 }
 
 export function goalWealthType(goal) {

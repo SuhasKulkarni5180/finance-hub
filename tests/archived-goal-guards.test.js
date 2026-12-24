@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { renderInvestmentAssetDialog, renderInvestments } from "../src/modules/investments.js";
 import { renderStatementPreview } from "../src/modules/transactions.js";
 import { renderGoals, setGoalFilter, setGoalWealthFilter } from "../src/modules/goals.js";
-import { calculateOverviewWealthAllocation } from "../src/models/goals.js";
+import { calculateOverviewWealthAllocation, isGoalAchieved } from "../src/models/goals.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
 import { renderBillSplitRow } from "../src/modules/credit-bill-split.js";
 import { renderRetirement } from "../src/modules/retirement.js";
@@ -190,20 +190,38 @@ test("wealth filter shows legacy goals as planned and preserves lifecycle views"
   }
 });
 
-test("goal cards preserve achieved status and actual progress after asset values fall", () => {
+test("underfunded goals return to active despite stale achievement metadata", () => {
   const goals = [{ id: "achieved", name: "<Future>", status: "active", achieved_at: "2026-01-01",
-    target_amount: 100, current_amount: 25.5, linked_assets: [] }];
+    target_amount: 100, current_amount: 25.5, linked_assets: [] },
+  { id: "completed", name: "Previously completed", status: "completed", achievement_date_unknown: true,
+    target_amount: 100, current_amount: 0, linked_assets: [] }];
   try {
     setGoalFilter("achieved");
-    const html = renderGoals({ demo: false, data: { goals, goalAssetValues: [], goalContributions: [] } });
-    assert.match(html, /goal-summary-card goal-summary-achieved/);
+    const data = { goals, goalAssetValues: [], goalContributions: [] };
+    let html = renderGoals({ demo: false, data });
+    assert.doesNotMatch(html, /goal-summary-card goal-summary-achieved/);
+    setGoalFilter("active");
+    html = renderGoals({ demo: false, data });
     assert.match(html, /&lt;Future&gt;/);
+    assert.match(html, /Previously Completed/);
     assert.match(html, /<strong>₹25\.50<\/strong><span>Allocated<\/span>/);
     assert.match(html, /aria-label="26% complete"/);
-    assert.doesNotMatch(html, /data-action="delete-goal"/);
+    assert.match(html, /data-action="delete-goal" data-goal-id="achieved"/);
+    goals[0].current_amount = 100;
+    setGoalFilter("achieved");
+    html = renderGoals({ demo: false, data });
+    assert.match(html, /goal-summary-card goal-summary-achieved/);
+    assert.match(html, /&lt;Future&gt;/);
   } finally {
     setGoalFilter("active");
   }
+});
+
+test("achievement compares exact funding, not rounded display progress", () => {
+  const goal = { status: "active", target_amount: 24000, current_amount: 23999.99, achieved_at: "2026-01-01" };
+  assert.equal(isGoalAchieved(goal), false);
+  assert.equal(isGoalAchieved({ ...goal, current_amount: 24000 }), true);
+  assert.equal(isGoalAchieved({ ...goal, status: "archived" }), true);
 });
 
 test("overview allocation follows goal wealth types and counts shared assets once", () => {
@@ -387,8 +405,21 @@ test("authenticated goal lifecycle works with the complete database schema", asy
     const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url)))
       .filter((name) => name.endsWith(".sql")).sort();
     for (const migration of migrations) {
+      if (migration === "20261224162700_reconcile_goal_achievement.sql") {
+        await db.query("insert into auth.users(id) values ($1)", [owner]);
+        await db.query(`insert into public.financial_goals(id,user_id,name,target_amount,status,achieved_at,achievement_date_unknown)
+          values ($1,$3,'Underfunded',100,'completed',now(),true),
+                 ($2,$3,'Archived',100,'archived',now(),false)`,
+        [goal, "00000000-0000-4000-8000-000000000003", owner]);
+      }
       await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
     }
+    const restored = (await db.query("select status,achieved_at,achievement_date_unknown from public.financial_goals where id=$1", [goal])).rows[0];
+    assert.deepEqual(restored, { status: "active", achieved_at: null, achievement_date_unknown: false });
+    const archived = (await db.query("select status,achieved_at from public.financial_goals where name='Archived'")).rows[0];
+    assert.equal(archived.status, "archived");
+    assert.ok(archived.achieved_at);
+    await db.query("delete from auth.users where id=$1", [owner]);
     await db.query("insert into auth.users(id) values ($1)", [owner]);
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
     await db.exec("set role authenticated");
@@ -429,6 +460,31 @@ test("authenticated goal lifecycle works with the complete database schema", asy
     assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
     await db.query("update public.financial_accounts set balance=100 where id=$1", [account]);
     assert.ok((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at);
+    await db.query("update public.financial_accounts set balance=99 where id=$1", [account]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
+    await db.query("update public.financial_accounts set balance=100 where id=$1", [account]);
+    await db.query("update public.asset_allocations set allocation_percent=50 where goal_id=$1", [goal]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
+    await db.query("update public.asset_allocations set allocation_percent=100 where goal_id=$1", [goal]);
+    await db.query("update public.financial_goals set target_amount=101 where id=$1", [goal]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
+    await db.query("update public.financial_goals set target_amount=100 where id=$1", [goal]);
+    await db.query("delete from public.asset_allocations where goal_id=$1", [goal]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
+    await db.query(`insert into public.asset_allocations(user_id,goal_id,goal_asset_id,allocation_percent)
+      select user_id,$1,id,100 from public.goal_assets where financial_account_id=$2`, [goal, account]);
+    assert.ok((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at);
+    const otherGoal = "00000000-0000-4000-8000-000000000003";
+    await db.query("insert into public.financial_goals(id,user_id,name,target_amount) values ($1,$2,'Other goal',100)", [otherGoal, owner]);
+    await db.query("update public.asset_allocations set goal_id=$1 where goal_id=$2", [otherGoal, goal]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [goal])).rows[0].achieved_at, null);
+    assert.ok((await db.query("select achieved_at from public.financial_goals where id=$1", [otherGoal])).rows[0].achieved_at);
+    await db.query("update public.asset_allocations set goal_id=$1 where goal_id=$2", [goal, otherGoal]);
+    const otherAsset = (await db.query("select public.save_financial_asset_with_goal('rd',null,$1::jsonb,$2,null,false) as result",
+      [JSON.stringify({ name: "Other RD", current_value: 100 }), otherGoal])).rows[0].result.asset_id;
+    await db.query("delete from public.financial_accounts where id=$1", [otherAsset]);
+    assert.equal((await db.query("select achieved_at from public.financial_goals where id=$1", [otherGoal])).rows[0].achieved_at, null);
+    await db.query("delete from public.financial_goals where id=$1", [otherGoal]);
     await db.query("update public.financial_goals set status='archived' where id=$1", [goal]);
     await assert.rejects(saveAsset(10), /archived goal/i);
     assert.equal((await db.query("select count(*)::int as n from public.financial_accounts")).rows[0].n, 1);

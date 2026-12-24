@@ -102,6 +102,7 @@ export function resetDemoGoals() {
   goalFilter = "active";
   wealthFilter = "all";
   goalCache = new Map();
+  recordDemoAchievements();
 }
 
 const assetTypeLabels = {
@@ -178,8 +179,12 @@ function recordDemoAchievements() {
       const target = Number(goal.target_amount) || 0;
       if (target > 0 && current >= target && !goal.achieved_at) {
         goal.achieved_at = new Date().toISOString();
-      } else if (target > 0 && current < target && goal.achieved_at) {
+      } else if (target > 0 && current < target) {
         goal.achieved_at = null;
+        goal.achievement_date_unknown = false;
+        if (goal.status === "completed") {
+          goal.status = "active";
+        }
       }
     }
   }
@@ -364,6 +369,9 @@ function renderPrivateGoals(data) {
 }
 
 export function renderGoals({ demo, data }) {
+  if (demo) {
+    recordDemoAchievements();
+  }
   const goals = demo ? demoGoals.map((goal) => ({ ...goal, current_amount: demoGoalCurrent(goal) })) : data.goals;
   goalCache = new Map(goals.map((goal) => [goal.id, goal]));
   return demo ? renderDemoGoals() : renderPrivateGoals(data);

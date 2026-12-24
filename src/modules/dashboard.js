@@ -1,5 +1,5 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions } from "../models/finance.js";
+import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
@@ -319,24 +319,17 @@ function renderPrivateDashboard(data) {
   const monthlySalary = calculateMonthlySalaryBalance(transactions, currentMonth);
   const monthlyDataAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false;
   const year = now.getFullYear();
-  const prevYear = year - 1;
-  
-  // Income allocation: Dec salary is used for Jan, so include:
-  // - Dec of previous year (allocates to Jan of current year)
-  // - Jan through Dec of current year (allocates to Feb through Jan next year)
+
   const annual = summarizeTransactions(transactions.filter((transaction) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(transaction.transaction_date || "")) return false;
-    // Include Dec of prev year OR any month of current year
-    return transaction.transaction_date.startsWith(`${prevYear}-12-`) || transaction.transaction_date.startsWith(`${year}-`);
+    return transactionCashflowMonth(transaction)?.startsWith(`${year}-`);
   }));
   
-  // Spending is calendar year: Jan 1 through Dec 31
   const annualSpending = summarizeTransactions(transactions.filter((transaction) => (
     /^\d{4}-\d{2}-\d{2}$/.test(transaction.transaction_date || "")
     && transaction.transaction_date.startsWith(`${year}-`)
   )));
   
-  // Label shows the allocation year (Jan current year through Dec current year)
   const incomeAllocationLabel = `Allocated for ${year}`;
   
   const totalWealth = wealthAllocation.total;

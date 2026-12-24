@@ -1,4 +1,4 @@
-import { dataTable, escapeHtml, metricCard, metricGrid, money, pageHeading, progressBar, sectionTitle } from "../components/finance-ui.js";
+import { dataTable, escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
 import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isGoalAchieved } from "../models/goals.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 
@@ -128,6 +128,10 @@ const goalCategoryLabels = {
   emergency_fund: "Emergency fund",
   other: "Other"
 };
+const goalCategoryIcons = {
+  education: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m2 9 10-5 10 5-10 5L2 9Zm4 2.2V16c3.5 2.7 8.5 2.7 12 0v-4.8M22 9v6"/></svg>',
+  vehicle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 11 1.5-4.5h11L19 11M4 11h16v6H4zM6 17v2m12-2v2M7 14h2m6 0h2"/></svg>'
+};
 let goalCache = new Map();
 
 export function getFinancialGoal(id) {
@@ -200,50 +204,78 @@ export function deleteDemoGoal(goalId) {
   }
 }
 
-function goalFundingView(goals, contributions, title = "Goal funding view", action = "") {
-  const rows = goals.flatMap((goal) => {
-    const metrics = getGoalFundingMetrics(goal, contributionsFor(goal.id, contributions));
-    const forecast = metrics.schedule === "Complete"
-      ? "Target reached"
-      : metrics.projectedCompletion || "Insufficient history";
-    const goalId = escapeHtml(goal.id);
-    const linkedAssets = metrics.linkedAssets.length
-      ? `<ul class="goal-asset-list">${metrics.linkedAssets.map((asset) => `<li><span><strong>${escapeHtml(formatInvestmentName(asset.asset_name))}</strong><small>${escapeHtml(assetTypeLabels[asset.asset_type] || asset.asset_type)} · ${Number(asset.allocation_percent)}% allocated</small></span><strong>${money(asset.contribution_value)}</strong></li>`).join("")}</ul>`
-      : '<p class="goal-no-assets">No assets linked yet.</p>';
-    const canSyncZerodha = metrics.linkedAssets.some((asset) => (
-      asset.asset_type === "zerodha_holding" || asset.asset_type === "stocks" || asset.asset_type === "mutual_fund"
-    ));
-    const category = goalCategoryLabels[goal.category] || goal.category || "Uncategorized";
-    const progress = metrics.target > 0 ? Math.min(100, Math.round(metrics.current / metrics.target * 100)) : 0;
-    const actions = `<div class="goal-management-actions"><button class="secondary-button" data-action="edit-goal" data-goal-id="${goalId}">Edit goal</button><button class="secondary-button" data-action="archive-goal" data-goal-id="${goalId}" data-goal-name="${escapeHtml(formatGoalName(goal.name))}">Archive goal</button>${!canSyncZerodha ? "" : '<button class="secondary-button" data-action="connect">Sync Zerodha</button>'}${isGoalAchieved(goal) ? "" : `<button class="danger-button" data-action="delete-goal" data-goal-id="${goalId}" data-goal-name="${escapeHtml(formatGoalName(goal.name))}">Delete goal</button>`}</div>`;
-    return [
-      `<tr${isGoalAchieved(goal) ? ' class="goal-achieved-row"' : ""}><td><button class="goal-name-toggle" type="button" data-action="toggle-goal-details" data-goal-id="${goalId}" aria-expanded="false"><span class="goal-row-chevron" aria-hidden="true">›</span><span>${escapeHtml(formatGoalName(goal.name))}</span></button><span class="table-secondary">${escapeHtml(category)}</span></td><td>${isGoalAchieved(goal) ? '<span class="goal-status-badge goal-status-achieved">Achieved</span>' : escapeHtml(goal.status || "active")}</td><td>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</td><td>${money(metrics.target)}</td><td>${money(metrics.current)}</td><td class="${isGoalAchieved(goal) ? "goal-achieved-progress" : ""}">${progress}%${progressBar(progress)}</td><td>${money(metrics.remaining)}</td><td>${escapeHtml(forecast)}</td></tr>`,
-      `<tr class="goal-funding-details" data-goal-details="${goalId}" hidden><td colspan="8"><div class="goal-row-detail-content"><div class="goal-assets-heading"><h3>Linked assets and contribution breakdown</h3><span>${metrics.linkedAssets.length} assets</span></div>${linkedAssets}${actions}</div></td></tr>`
-    ];
-  });
-  return `<section class="card goal-report-card goal-status-report">
-    ${sectionTitle(title, action)}
-    <p class="goal-report-note">Funding comes from linked asset values. Assign goals as you create or edit an investment in Investments; sync Zerodha to refresh broker holdings.</p>
-    ${dataTable(["GOAL / CATEGORY", "STATUS", "WEALTH TYPE", "TARGET", "CURRENT VALUE", "PROGRESS", "GAP", "FORECAST COMPLETION"], rows, "No goals match this view.")}
-  </section>`;
-}
-
 function goalDate(value, unknown) {
   if (!value) return unknown ? "Before date tracking" : "Not recorded";
   return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(value));
 }
 
-function archivedGoalsView(goals, action = "") {
-  const rows = goals.map((goal) => `<tr class="goal-archived-row"><td>${escapeHtml(formatGoalName(goal.name))}</td>
-    <td><span class="goal-status-badge goal-status-archived">Archived</span></td><td>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</td>
-    <td>${money(goal.target_amount)}</td><td>${money(goal.current_amount)}</td>
-    <td>${escapeHtml(goalDate(goal.achieved_at, goal.achievement_date_unknown))}</td>
-    <td>${escapeHtml(goalDate(goal.archived_at, goal.archive_date_unknown))}</td>
-    <td><button class="secondary-button" data-action="restore-goal" data-goal-id="${escapeHtml(goal.id)}">Restore goal</button></td></tr>`);
-  return `<section class="card goal-report-card goal-status-report">${sectionTitle("Archived Goals", action)}
-    <p class="goal-report-note">Archived goals are read-only. Their linked assets and history are retained. Historical dates are shown only when known. Deletion is unavailable until investment ownership can be verified.</p>
-    ${dataTable(["GOAL", "STATUS", "WEALTH TYPE", "TARGET", "CURRENT VALUE", "ACHIEVED", "ARCHIVED", "MANAGE"], rows, "No archived goals.")}
+function goalSummaryCard(goal, contributions) {
+  const metrics = getGoalFundingMetrics(goal, contributionsFor(goal.id, contributions));
+  const goalId = escapeHtml(goal.id);
+  const name = escapeHtml(formatGoalName(goal.name));
+  const archived = goal.status === "archived";
+  const achieved = isGoalAchieved(goal);
+  const category = goalCategoryLabels[goal.category] || goal.category || "Uncategorized";
+  const icon = ["house", "house_purchase"].includes(goal.category) ? icons.home
+    : ["education", "child_education"].includes(goal.category) ? goalCategoryIcons.education
+      : ["vehicle", "car", "car_purchase"].includes(goal.category) ? goalCategoryIcons.vehicle
+        : ["emergency", "emergency_fund"].includes(goal.category) ? icons.cash : icons.target;
+  const forecast = metrics.schedule === "Complete" ? "Target reached" : metrics.projectedCompletion || "Insufficient history";
+  const linkedAssets = metrics.linkedAssets.length
+    ? `<ul class="goal-asset-list">${metrics.linkedAssets.map((asset) => `<li><span><strong>${escapeHtml(formatInvestmentName(asset.asset_name))}</strong><small>${escapeHtml(assetTypeLabels[asset.asset_type] || asset.asset_type)} · ${Number(asset.allocation_percent)}% allocated</small></span><strong>${preciseMoney(asset.contribution_value)}</strong></li>`).join("")}</ul>`
+    : '<p class="goal-no-assets">No assets linked yet.</p>';
+  const canSyncZerodha = metrics.linkedAssets.some((asset) => (
+    asset.asset_type === "zerodha_holding" || asset.asset_type === "stocks" || asset.asset_type === "mutual_fund"
+  ));
+  const actions = archived ? "" : `<div class="goal-management-actions"><button class="secondary-button" data-action="edit-goal" data-goal-id="${goalId}">Edit goal</button><button class="secondary-button" data-action="archive-goal" data-goal-id="${goalId}" data-goal-name="${name}">Archive goal</button>${canSyncZerodha ? '<button class="secondary-button" data-action="connect">Sync Zerodha</button>' : ""}${achieved ? "" : `<button class="danger-button" data-action="delete-goal" data-goal-id="${goalId}" data-goal-name="${name}">Delete goal</button>`}</div>`;
+  const dates = archived ? `<div class="goal-card-dates"><span>Achieved: ${escapeHtml(goalDate(goal.achieved_at, goal.achievement_date_unknown))}</span><span>Archived: ${escapeHtml(goalDate(goal.archived_at, goal.archive_date_unknown))}</span></div>` : "";
+  return `<article class="goal-summary-card${archived ? " goal-summary-archived" : achieved ? " goal-summary-achieved" : ""}">
+    <div class="goal-summary-icon" aria-hidden="true">${icon}</div>
+    <div class="goal-summary-content">
+      <div class="goal-summary-heading">
+        <h3>${name}</h3>
+        <div class="goal-summary-controls">
+          <span class="goal-category-badge">${escapeHtml(category)}</span>
+          ${achieved ? '<span class="goal-status-badge goal-status-achieved">Achieved</span>' : ""}
+          ${archived ? `<span class="goal-status-badge goal-status-archived">Archived</span><button class="secondary-button" data-action="restore-goal" data-goal-id="${goalId}">Restore goal</button>` : ""}
+          <button class="goal-details-toggle" type="button" data-action="toggle-goal-details" data-goal-id="${goalId}" aria-label="Details for ${name}" aria-controls="goal-details-${goalId}" aria-expanded="false"><span class="goal-details-show">View details</span><span class="goal-details-hide">Hide details</span><span aria-hidden="true"> ›</span></button>
+        </div>
+      </div>
+      <div class="goal-card-metrics">
+        <div><strong>${preciseMoney(metrics.target)}</strong><span>Target amount</span></div>
+        <div><strong>${preciseMoney(metrics.current)}</strong><span>Allocated</span></div>
+        <div><strong>${metrics.progressPercent}%</strong><span>Progress</span></div>
+      </div>
+      <div class="goal-card-progress">${progressBar(metrics.progressPercent)}<strong>${metrics.progressPercent}%</strong></div>
+      <div class="goal-card-footer"><span aria-hidden="true">${icons.wealth}</span>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</div>
+      ${dates}
+      <div class="goal-funding-details" id="goal-details-${goalId}" data-goal-details="${goalId}" hidden>
+        ${archived ? "" : `<div class="goal-card-forecast"><span>Gap: <strong>${preciseMoney(metrics.remaining)}</strong></span><span>Forecast completion: <strong>${escapeHtml(forecast)}</strong></span></div>`}
+        <div class="goal-assets-heading"><h3>Linked assets and contribution breakdown</h3><span>${metrics.linkedAssets.length} assets</span></div>
+        ${linkedAssets}${actions}
+      </div>
+    </div>
+  </article>`;
+}
+
+function goalFundingView(goals, contributions, title, archived = false) {
+  const note = archived
+    ? "Archived goals are read-only. Their linked assets and history are retained. Historical dates are shown only when known. Deletion is unavailable until investment ownership can be verified."
+    : "Funding comes from linked asset values. Assign goals as you create or edit an investment in Investments; sync Zerodha to refresh broker holdings.";
+  return `<section class="goal-status-report">
+    <div class="goal-list-heading"><h2>${title}</h2><span aria-label="${goals.length} goals">${goals.length}</span></div>
+    <p class="goal-report-note">${note}</p>
+    <div class="goal-summary-list">${goals.length ? goals.map((goal) => goalSummaryCard(goal, contributions)).join("") : `<p class="goal-list-empty">${archived ? "No archived goals." : "No goals match this view."}</p>`}</div>
   </section>`;
+}
+
+function goalFilters() {
+  const tabs = [
+    ["active", "Active Goals"], ["achieved", "Achieved Goals"], ["archived", "Archived Goals"], ["all", "All Goals"]
+  ].map(([value, label]) => `<button type="button" role="tab" id="goal-tab-${value}" data-action="filter-goals" data-goal-filter="${value}" aria-controls="goal-status-results" aria-selected="${goalFilter === value}" tabindex="${goalFilter === value ? "0" : "-1"}">${label}</button>`).join("");
+  return `<div class="goal-filters"><div class="goal-status-tabs" role="tablist" aria-label="Goal status">${tabs}</div><select class="range-select goal-filter-select" id="goal-wealth-filter" aria-label="Filter by wealth type">${[
+    ["all", "All Wealth Types"], ["planned", "Planned Wealth"], ["uncommitted", "Uncommitted Wealth"]
+  ].map(([value, label]) => `<option value="${value}"${wealthFilter === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>`;
 }
 
 function goalViews(goals, contributions) {
@@ -251,14 +283,11 @@ function goalViews(goals, contributions) {
   const active = visibleGoals.filter(isActivePlanningGoal);
   const achieved = visibleGoals.filter((goal) => goal.status !== "archived" && isGoalAchieved(goal));
   const archived = visibleGoals.filter((goal) => goal.status === "archived");
-  const filter = `<select class="range-select goal-filter-select" id="goals-filter" aria-label="Show goals">${[
-    ["active", "Active Goals"], ["achieved", "Achieved Goals"], ["archived", "Archived Goals"], ["all", "All Goals"]
-  ].map(([value, label]) => `<option value="${value}"${goalFilter === value ? " selected" : ""}>${label}</option>`).join("")}</select><select class="range-select goal-filter-select" id="goal-wealth-filter" aria-label="Filter by wealth type">${[
-    ["all", "All Wealth Types"], ["planned", "Planned Wealth"], ["uncommitted", "Uncommitted Wealth"]
-  ].map(([value, label]) => `<option value="${value}"${wealthFilter === value ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-  return `${goalFilter === "active" || goalFilter === "all" ? goalFundingView(active, contributions, "Active Goals", filter) : ""}
-    ${goalFilter === "achieved" || goalFilter === "all" ? goalFundingView(achieved, contributions, "Achieved Goals", goalFilter === "achieved" ? filter : "") : ""}
-    ${goalFilter === "archived" || goalFilter === "all" ? archivedGoalsView(archived, goalFilter === "archived" ? filter : "") : ""}`;
+  return `<div id="goal-status-results" role="tabpanel" aria-labelledby="goal-tab-${goalFilter}" tabindex="0">
+    ${goalFilter === "active" || goalFilter === "all" ? goalFundingView(active, contributions, "Active Goals") : ""}
+    ${goalFilter === "achieved" || goalFilter === "all" ? goalFundingView(achieved, contributions, "Achieved Goals") : ""}
+    ${goalFilter === "archived" || goalFilter === "all" ? goalFundingView(archived, contributions, "Archived Goals", true) : ""}
+  </div>`;
 }
 
 function goalNetWorthView(goals, goalAssetValues) {
@@ -294,12 +323,12 @@ function renderDemoGoals() {
   const activeGoals = goals.filter(isActivePlanningGoal);
   const total = activeGoals.reduce((sum, goal) => sum + demoGoalCurrent(goal), 0);
   const target = activeGoals.reduce((sum, goal) => sum + goal.target_amount, 0);
-  return `${pageHeading({ eyebrow: "Asset-linked planning", title: "Financial goals", description: "Progress is calculated from linked assets. Create or assign an asset from Investments.", action: '<button class="primary-button" data-action="add-goal">＋ Add goal</button>' })}
-    ${metricGrid([
+  return `${pageHeading({ eyebrow: "Asset-linked planning", title: "Financial Goals", description: "Progress is calculated from linked assets. Create or assign an asset from Investments.", action: '<button class="primary-button" data-action="add-goal">＋ Add goal</button>' })}
+    ${goalFilters()}
+    <div class="goal-metrics">${metricGrid([
       metricCard("Active goals", activeGoals.length, "Illustrative"),
-      metricCard("Allocated assets", money(total), "Shared assets count by allocation"),
       metricCard("Overall progress", `${target > 0 ? Math.min(100, Math.round(total / target * 100)) : 0}%`, "Weighted by target amount")
-    ])}
+    ])}</div>
     ${goalViews(goals, demoContributions)}
     ${goalNetWorthView(goals, demoAssetCatalog)}
     <dialog class="goal-wizard" id="goal-wizard" aria-labelledby="goal-wizard-title"></dialog>
@@ -313,15 +342,15 @@ function renderPrivateGoals(data) {
   const overallProgress = targetTotal > 0 ? Math.min(100, Math.round(savedTotal / targetTotal * 100)) : 0;
   return `${pageHeading({
     eyebrow: "Asset-linked planning",
-    title: "Financial goals",
+    title: "Financial Goals",
     description: "Current amounts follow linked assets and their allocation percentages. Assign assets when adding or editing them in Investments.",
     action: '<button class="primary-button" data-action="add-goal">＋ Add goal</button>'
   })}
-    ${metricGrid([
+    ${goalFilters()}
+    <div class="goal-metrics">${metricGrid([
       metricCard("Active goals", activeGoals.length, "Saved to your account"),
-      metricCard("Allocated value", money(savedTotal), "Based on linked assets"),
       metricCard("Overall progress", `${overallProgress}%`, "Weighted by target amount")
-    ])}
+    ])}</div>
     ${goalViews(data.goals, data.goalContributions || [])}
     ${goalNetWorthView(data.goals, data.goalAssetValues || [])}
     <dialog class="goal-wizard" id="goal-wizard" aria-labelledby="goal-wizard-title"></dialog>`;

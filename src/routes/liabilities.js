@@ -15,7 +15,7 @@ function liabilityDialog() {
 function openLiabilityDialog(liability = null) {
   const dialog = liabilityDialog();
   if (!dialog) {
-    showToast("Editing liabilities is not available in the sample action lab.");
+    showToast("The liability editor is unavailable on this page.");
     return;
   }
   dialog.innerHTML = renderLiabilityDialog(liability);

@@ -95,8 +95,23 @@ test("investment asset total excludes muted assets and restores them on unarchiv
   assert.doesNotMatch(html, /class="archived-goal-investment"/);
 });
 
+test("goal summaries omit the allocated assets card while retaining progress", () => {
+  const data = { goals: [{ id: "a", name: "Example", status: "active", target_amount: 100, current_amount: 40, linked_assets: [] }],
+    goalAssetValues: [], goalContributions: [] };
+  for (const [demo, progress] of [[false, "40%"], [true, "28%"]]) {
+    const html = renderGoals({ demo, data });
+    const metrics = html.match(/<div class="goal-metrics">([\s\S]*?)<\/div><\/div>/)?.[1];
+    assert.ok(metrics);
+    assert.equal((metrics.match(/class="card metric-card"/g) || []).length, 2);
+    assert.match(metrics, /Active goals/);
+    assert.match(metrics, new RegExp(`Overall progress</span><strong>${progress}</strong>`));
+    assert.doesNotMatch(metrics, /Allocated assets|Allocated value/);
+  }
+});
+
 test("goal filters separate active, achieved and read-only archived records", () => {
-  const active = { id: "a", name: "Active example", status: "active", target_amount: 100, current_amount: 40, linked_assets: [] };
+  const active = { id: "a", name: "Active example", status: "active", target_amount: 100, current_amount: 40,
+    linked_assets: [{ asset_name: "Example fund", asset_type: "mutual_fund", allocation_percent: 50, contribution_value: 40 }] };
   const achieved = { id: "b", name: "Achieved example", status: "active", target_amount: 100, current_amount: 100, linked_assets: [] };
   const archived = { id: "c", name: "Archived example", status: "archived", target_amount: 100, current_amount: 150,
     achieved_at: "2026-12-01T00:00:00Z", archived_at: "2026-12-02T00:00:00Z", linked_assets: [] };
@@ -104,27 +119,47 @@ test("goal filters separate active, achieved and read-only archived records", ()
   try {
     setGoalFilter("active");
     let html = renderGoals({ data, demo: false });
-    assert.match(html, /<h2>Active Goals<\/h2><select class="range-select goal-filter-select" id="goals-filter" aria-label="Show goals">/);
+    assert.match(html, /role="tablist" aria-label="Goal status"/);
+    assert.match(html, /id="goal-tab-active"[^>]*aria-selected="true" tabindex="0"/);
+    assert.match(html, /role="tabpanel" aria-labelledby="goal-tab-active"/);
+    assert.equal((html.match(/role="tab"/g) || []).length, 4);
     assert.match(html, /Active Example/);
+    assert.match(html, /<strong>₹100<\/strong><span>Target amount<\/span>/);
+    assert.match(html, /<strong>₹40<\/strong><span>Allocated<\/span>/);
+    assert.match(html, /aria-label="40% complete"/);
+    assert.match(html, /data-action="toggle-goal-details" data-goal-id="a"[^>]*aria-expanded="false"/);
+    assert.match(html, /data-goal-details="a" hidden/);
+    assert.match(html, /EXAMPLE FUND/);
+    assert.match(html, /Forecast completion:/);
+    assert.match(html, /data-action="edit-goal" data-goal-id="a"/);
+    assert.match(html, /data-action="archive-goal" data-goal-id="a"/);
+    assert.match(html, /data-action="delete-goal" data-goal-id="a"/);
+    assert.match(html, /data-action="connect">Sync Zerodha/);
     assert.doesNotMatch(html, /Achieved Example|Archived Example/);
     const insights = renderAIInsights({ data, demo: false });
     assert.match(insights, /Active Example/);
     assert.doesNotMatch(insights, /Achieved Example|Archived Example/);
     setGoalFilter("achieved");
     html = renderGoals({ data, demo: false });
-    assert.match(html, /class="goal-achieved-row"/);
+    assert.match(html, /id="goal-tab-achieved"[^>]*aria-selected="true" tabindex="0"/);
+    assert.match(html, /id="goal-tab-active"[^>]*aria-selected="false" tabindex="-1"/);
+    assert.match(html, /goal-summary-card goal-summary-achieved/);
     assert.match(html, /Achieved Example/);
     assert.doesNotMatch(html, /Archived Example/);
     setGoalFilter("archived");
     html = renderGoals({ data, demo: false });
+    assert.match(html, /role="tabpanel" aria-labelledby="goal-tab-archived"/);
     assert.match(html, /Archived Example/);
     assert.match(html, /1 Dec 2026/);
     assert.match(html, /2 Dec 2026/);
     assert.match(html, /data-action="restore-goal" data-goal-id="c"/);
+    assert.match(html, /goal-summary-card goal-summary-archived/);
+    assert.match(html, /data-goal-details="c" hidden/);
     assert.doesNotMatch(html, /data-action="edit-goal"|data-action="archive-goal"|data-action="delete-goal"/);
     setGoalFilter("all");
     html = renderGoals({ data, demo: false });
-    assert.equal((html.match(/id="goals-filter"/g) || []).length, 1);
+    assert.match(html, /id="goal-tab-all"[^>]*aria-selected="true" tabindex="0"/);
+    assert.equal((html.match(/role="tablist"/g) || []).length, 1);
     assert.match(html, /Active Example/);
     assert.match(html, /Achieved Example/);
     assert.match(html, /Archived Example/);
@@ -145,17 +180,33 @@ test("wealth filter shows legacy goals as planned and preserves lifecycle views"
     let html = renderGoals({ demo: false, data });
     assert.doesNotMatch(html, /data-goal-id="legacy"/);
     assert.match(html, /goal-status-achieved">Achieved/);
-    assert.match(html, /goal-achieved-progress">100%/);
+    assert.match(html, /aria-label="100% complete"/);
     assert.match(html, /goal-status-archived">Archived/);
     assert.equal((html.match(/id="goal-wealth-filter"/g) || []).length, 1);
     setGoalWealthFilter("planned");
     html = renderGoals({ demo: false, data });
     assert.match(html, /data-goal-id="legacy"/);
-    assert.match(html, /<td>Planned Wealth<\/td>/);
+    assert.match(html, /goal-card-footer">[\s\S]*?<\/span>Planned Wealth<\/div>/);
     assert.doesNotMatch(html, /data-goal-id="done"|data-goal-id="old"/);
   } finally {
     setGoalFilter("active");
     setGoalWealthFilter("all");
+  }
+});
+
+test("goal cards preserve achieved status and actual progress after asset values fall", () => {
+  const goals = [{ id: "achieved", name: "<Future>", status: "active", achieved_at: "2026-01-01",
+    target_amount: 100, current_amount: 25.5, linked_assets: [] }];
+  try {
+    setGoalFilter("achieved");
+    const html = renderGoals({ demo: false, data: { goals, goalAssetValues: [], goalContributions: [] } });
+    assert.match(html, /goal-summary-card goal-summary-achieved/);
+    assert.match(html, /&lt;Future&gt;/);
+    assert.match(html, /<strong>₹25\.50<\/strong><span>Allocated<\/span>/);
+    assert.match(html, /aria-label="26% complete"/);
+    assert.doesNotMatch(html, /data-action="delete-goal"/);
+  } finally {
+    setGoalFilter("active");
   }
 });
 

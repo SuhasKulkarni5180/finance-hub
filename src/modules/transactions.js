@@ -9,6 +9,7 @@ import { suggestQuickStatementMatches } from "../models/quick-statement-matching
 import { isCreditBill } from "../models/credit-bill-split.js";
 import { formatTransactionDescription } from "../lib/transaction-description.js";
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
+import { getDemoQuickTransactions } from "./demo-quick-transactions.js";
 
 let selectedMonth = "latest";
 let selectedTransactionAccount = null;
@@ -587,8 +588,18 @@ function renderTransactionAccountTabs(transactions, accountLabels) {
 export function renderTransactions({ data, demo }) {
   if (demo) {
     transactionWorkspaceData = null;
+    const quickTransactions = getDemoQuickTransactions();
+    const quickList = quickTransactions.length ? `<section class="card demo-quick-transactions">
+      <h2>Sample Quick Add transactions</h2>
+      <p class="subheading">These entries are separate from the illustrated totals and disappear when you leave or reload the demo.</p>
+      <ul>${quickTransactions.map((transaction) => `<li>
+        <div><strong>${escapeHtml(transaction.description)}</strong><span>${escapeHtml(transaction.transaction_date)} · ${escapeHtml(transaction.transaction_type)}</span><span>${escapeHtml(transaction.note)}</span></div>
+        <div class="demo-quick-amount"><strong>${preciseMoney(transaction.amount)}</strong><button type="button" class="link-button" data-demo-quick-delete="${escapeHtml(transaction.id)}" aria-label="Delete sample ${escapeHtml(transaction.description)} transaction">Delete</button></div>
+      </li>`).join("")}</ul>
+    </section>` : "";
     return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Upload statements in your private workspace to review and categorize transactions." })}
-      <section class="card"><h2>Sample transaction features</h2><p class="subheading">This is a read-only illustration. Sign in to upload a supported bank statement or add transactions. Statement files are processed on this device and aren't stored.</p>
+      ${quickList}
+      <section class="card"><h2>Sample transaction features</h2><p class="subheading">This feature overview is read-only. Sign in to upload a supported bank statement or add real transactions. Statement files are processed on this device and aren't stored.</p>
         <div class="demo-feature-grid">
           <article class="demo-feature"><h3>Quick Add</h3><p>Record an expense, income, investment, protection payment, or liability payment.</p></article>
           <article class="demo-feature"><h3>Salary safety reserve</h3><p>See warnings as recorded outflows approach the 10% salary buffer.</p></article>

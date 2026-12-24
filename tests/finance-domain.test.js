@@ -1159,9 +1159,8 @@ test("retirement page uses the saved EPF and NPS accounts", () => {
     }
   });
   assert.match(html, /data-action="add-retirement-account"/);
-  assert.match(html, /id="epf-passbook-form"/);
-  assert.match(html, /value="epf-1">MY EPF/);
-  assert.match(html, /id="epf-passbook-dialog"/);
+  assert.match(html, /data-page="epf-passbook">Upload your EPF/);
+  assert.doesNotMatch(html, /id="epf-passbook-form"/);
   assert.match(html, /MY EPF/);
   assert.match(html, /MY NPS/);
   assert.match(html, /₹12,00,000/);

@@ -5,7 +5,7 @@ import { listDemoGoals, renderGoals, resetDemoGoals, setGoalFilter, setGoalWealt
 import { renderInvestments } from "./modules/investments.js";
 import { renderLiabilities, resetDemoLiabilities } from "./modules/liabilities.js";
 import { renderProtection, resetDemoPolicies } from "./modules/protection.js";
-import { renderRetirement } from "./modules/retirement.js";
+import { renderEpfPassbook, renderRetirement } from "./modules/retirement.js";
 import { renderTransactions } from "./modules/transactions.js";
 import { renderWealth } from "./modules/wealth.js";
 import { renderFinancialHealthPage } from "./modules/financial-health.js";
@@ -21,6 +21,7 @@ const pages = [
   { id: "wealth", label: "Wealth" },
   { id: "goals", label: "Goals" },
   { id: "retirement", label: "Retirement" },
+  { id: "epf-passbook", label: "Upload your EPF", menuOnly: true, internal: true },
   { id: "health-guide", label: "Financial Health" },
   { id: "protection", label: "Protection" },
   { id: "insights", label: "Insights" },
@@ -61,7 +62,8 @@ export function getQuickAddContext() {
 }
 
 function navigation() {
-  return pages.filter((page) => !page.menuOnly).map((page) => `<button class="nav-item ${activePage === page.id ? "active" : ""}" data-page="${page.id}" ${activePage === page.id ? 'aria-current="page"' : ""}>${icons[page.id]}<span>${page.label}</span></button>`).join("");
+  const selectedPage = activePage === "epf-passbook" ? "retirement" : activePage;
+  return pages.filter((page) => !page.menuOnly).map((page) => `<button class="nav-item ${selectedPage === page.id ? "active" : ""}" data-page="${page.id}" ${selectedPage === page.id ? 'aria-current="page"' : ""}>${icons[page.id]}<span>${page.label}</span></button>`).join("");
 }
 
 function mobileNavigation() {
@@ -71,8 +73,9 @@ function mobileNavigation() {
     { id: "goals", label: "Goals" },
     { id: "wealth", label: "Wealth" }
   ];
-  const button = ({ id, label }) => `<button class="nav-item ${activePage === id ? "active" : ""}" type="button" data-page="${id}" ${activePage === id ? 'aria-current="page"' : ""}>${icons[id] || icons.overview}<span>${label}</span></button>`;
-  const morePages = pages.filter((page) => !primary.some(({ id }) => id === page.id));
+  const selectedPage = activePage === "epf-passbook" ? "retirement" : activePage;
+  const button = ({ id, label }) => `<button class="nav-item ${selectedPage === id ? "active" : ""}" type="button" data-page="${id}" ${selectedPage === id ? 'aria-current="page"' : ""}>${icons[id] || icons.overview}<span>${label}</span></button>`;
+  const morePages = pages.filter((page) => !page.internal && !primary.some(({ id }) => id === page.id));
   return `${button(primary[0])}${button(primary[1])}<button class="nav-item quick-add-nav" type="button" data-quick-add><strong>+</strong><span>Add</span></button>${button(primary[2])}${button(primary[3])}
     <details class="mobile-more"><summary class="nav-item"><strong aria-hidden="true">···</strong><span>More</span></summary><div class="mobile-more-panel">${morePages.map(button).join("")}</div></details>`;
 }
@@ -106,7 +109,7 @@ function renderShell() {
         <div class="profile-row"><div class="avatar" aria-hidden="true">${escapeHtml(initials)}</div><div class="profile-copy"><strong>${escapeHtml(userName)}</strong><span>${demoMode ? "Sample workspace" : "Private workspace"}</span></div><button class="signout" data-action="signout" data-demo="${demoMode}" title="${demoMode ? "Exit demo" : "Sign out"}" aria-label="${demoMode ? "Exit demo" : "Sign out"}">${icons.out}</button></div>
       </aside>
       <section class="main-area">
-        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" checked disabled> Hide income by default</label><label><input type="checkbox" checked disabled> Require re-authentication to view income</label><small>Income stays visible until you hide it or sign out.</small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="retirement">EPF passbook</button></div></details></div></header>
+        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" checked disabled> Hide income by default</label><label><input type="checkbox" checked disabled> Require re-authentication to view income</label><small>Income stays visible until you hide it or sign out.</small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="epf-passbook">EPF passbook</button></div></details></div></header>
         ${renderInstallBanner()}
         <main class="content" id="main-content">${demoMode ? renderPage() : renderPrivatePage()}</main>
         ${renderGlobalDisclaimer()}
@@ -149,6 +152,7 @@ function renderPrivatePage() {
     protection: renderProtection,
     investments: renderInvestments,
     retirement: renderRetirement,
+    "epf-passbook": renderEpfPassbook,
     liabilities: renderLiabilities,
     goals: renderGoals,
     insights: renderAIInsights,
@@ -168,6 +172,7 @@ function renderPage() {
     protection: () => renderProtection({ demo: true }),
     investments: () => renderInvestments({ demo: true }),
     retirement: () => renderRetirement({ demo: true }),
+    "epf-passbook": () => renderEpfPassbook({ demo: true }),
     liabilities: () => renderLiabilities({ demo: true }),
     goals: () => renderGoals({ demo: true }),
     insights: () => renderAIInsights({ demo: true }),

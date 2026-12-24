@@ -119,7 +119,7 @@ export function renderSettings({ demo, data = {} }) {
       <section class="card info-card"><h2>Statements and accounts</h2>
         <p>Bank statements and EPF passbooks are processed in your browser and aren't stored as files.</p>
         <div class="settings-actions"><button class="secondary-button" type="button" data-page="expenses">Bank statements</button>
-          <button class="secondary-button" type="button" data-page="retirement">EPF passbooks</button>
+          <button class="secondary-button" type="button" data-page="epf-passbook">EPF passbooks</button>
           <button class="secondary-button" type="button" data-page="investments">Investment accounts</button></div>
       </section>
       <section class="card info-card"><h2>Account and application</h2>

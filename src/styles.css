@@ -207,6 +207,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .onboarding-card > .info-card { margin-top: 20px; background: var(--surface-soft); }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+.retirement-heading-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .eyebrow { margin: 0 0 7px; color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; }
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { font-family: Manrope, "DM Sans", sans-serif; }
@@ -1146,6 +1147,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   .finance-dialog-form { padding: 17px; }
   #quick-add-form input, #quick-add-form select { font-size: 16px; }
   #bank-account-form input, #bank-account-form select { font-size: 16px; }
+  #epf-passbook-form input, #epf-passbook-form select, #epf-passbook-preview-form input { font-size: 16px; }
   #bank-account-form .form-field > span { font-size: 14px; }
   #bank-account-form .statement-upload-note { font-size: 13px; }
   #quick-add-form .form-field > span { font-size: 14px; }
@@ -1190,6 +1192,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   .goal-management-actions { align-items: flex-start; flex-direction: column; }
   .page-heading { align-items: stretch; flex-direction: column; }
   .page-heading > .primary-button { align-self: stretch; }
+  .retirement-heading-actions > button { flex: 1 1 180px; }
   .connect-card { align-items: flex-start; flex-direction: column; }
   .connect-card .primary-button { align-self: stretch; }
   .statement-upload-form { grid-template-columns: 1fr; }

@@ -4,7 +4,7 @@ import {
   parseEpfPassbookCsv,
   parseEpfPassbookText
 } from "../src/lib/epf-passbook.js";
-import { renderEpfPassbookPreview, renderRetirement } from "../src/modules/retirement.js";
+import { renderEpfPassbook, renderEpfPassbookPreview, renderRetirement } from "../src/modules/retirement.js";
 
 test("EPF CSV closing balance sums employee and employer shares but excludes pension", () => {
   const csv = [
@@ -51,12 +51,21 @@ test("passbook preview requires the user to confirm the balance", () => {
   assert.match(html, /monthly contribution and goal assignment will remain unchanged/);
 });
 
-test("EPF uploads allow a selected document to be removed", () => {
-  const html = renderRetirement({
+test("EPF upload is on a separate page and preserves the existing file controls", () => {
+  const data = { retirementAccounts: [{ id: "epf-1", account_type: "epf", name: "EPF", balance: 0 }] };
+  const retirement = renderRetirement({ demo: false, data });
+  assert.match(retirement, /class="primary-button" type="button" data-page="epf-passbook">Upload your EPF/);
+  assert.doesNotMatch(retirement, /id="epf-passbook-form"/);
+  const html = renderEpfPassbook({
     demo: false,
-    data: { retirementAccounts: [{ id: "epf-1", account_type: "epf", name: "EPF", balance: 0 }] }
+    data
   });
+  assert.match(html, /data-page="retirement">Back to Retirement/);
+  assert.match(html, /value="epf-1">EPF/);
   assert.match(html, /data-document-file required/);
   assert.match(html, /data-remove-document hidden>Remove file/);
   assert.match(html, /name="pdfPassword" type="password"/);
+  assert.match(html, /id="epf-passbook-dialog"/);
+  assert.match(renderEpfPassbook({ demo: false, data: {} }), /Add an EPF account first/);
+  assert.doesNotMatch(renderEpfPassbook({ demo: true }), /id="epf-passbook-form"/);
 });

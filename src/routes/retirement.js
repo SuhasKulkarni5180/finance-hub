@@ -71,10 +71,13 @@ async function reviewPassbook(event) {
     const pdf = await readPdfDocument(file, pdfPassword);
     const accountKey = retirementAccountKey(accountId);
     const binding = await getDocumentBinding(accountKey, owner);
+    if (!form.isConnected) return;
     const suffix = resolveDocumentBinding(binding, "EPFO", String(values.get("accountSuffix") || "").trim());
     const identity = inspectDocumentIdentity({ text: pdf.text, kind: "epf", institution: "EPFO", suffix });
     confirmUncertainDocument(identity.uncertainties, (message) => window.confirm(message));
-    const retry = checkDocumentImport(await getDocumentImport(pdf.hash, owner), (message) => window.confirm(message));
+    const existingImport = await getDocumentImport(pdf.hash, owner);
+    if (!form.isConnected) return;
+    const retry = checkDocumentImport(existingImport, (message) => window.confirm(message));
     const closingBalance = parseEpfPassbookText(pdf.text);
     pendingPassbook = {
       accountId,
@@ -95,7 +98,9 @@ async function reviewPassbook(event) {
     form.reset();
     resetDocumentUploadControl(form);
   } catch (inspectionError) {
-    showUploadError(form, inspectionError.message || "Could not read this passbook.");
+    const message = inspectionError.message || "Could not read this passbook.";
+    if (form.isConnected) showUploadError(form, message);
+    else showToast(message);
   } finally {
     scanBusy = false;
     setDocumentUploadBusy(form, false);
@@ -110,6 +115,7 @@ async function savePassbookBalance(event) {
   event.preventDefault();
   if (saveBusy || !pendingPassbook) return;
   const form = event.target;
+  const dialog = form.closest("dialog");
   const values = new FormData(form);
   const balanceText = String(values.get("balance") || "").trim();
   const balance = Number(balanceText);
@@ -147,7 +153,7 @@ async function savePassbookBalance(event) {
     });
     await finishDocumentImport(claim, "completed");
     claim = null;
-    passbookDialog().close();
+    if (dialog?.open) dialog.close();
     pendingPassbook = null;
     document.dispatchEvent(new CustomEvent("financehub:refresh"));
     showToast("EPF balance updated from your passbook.");
@@ -156,11 +162,13 @@ async function savePassbookBalance(event) {
     const reported = await reportFailedDocumentImport(claim, error);
     if (claim) {
       pendingPassbook = null;
-      passbookDialog().close();
+      if (dialog?.open) dialog.close();
       document.dispatchEvent(new CustomEvent("financehub:refresh"));
       showToast(`${reported.message || "Import failed."} Check existing data before retrying.`);
     } else {
-      showPreviewError(form, reported.message || "Could not update this EPF account.");
+      const message = reported.message || "Could not update this EPF account.";
+      if (form.isConnected) showPreviewError(form, message);
+      else showToast(message);
     }
   } finally {
     saveBusy = false;

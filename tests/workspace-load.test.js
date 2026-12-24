@@ -35,7 +35,7 @@ test("demo pages omit the sample action lab while retaining Quick Add", async ()
   }
 });
 
-test("retirement navigation opens the EPF passbook form in the private workspace", async () => {
+test("retirement navigation opens the separate EPF passbook page", async () => {
   const globals = ["document", "window", "sessionStorage"];
   const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -51,6 +51,7 @@ test("retirement navigation opens the EPF passbook form in the private workspace
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { setItem() {}, removeItem() {} } });
   try {
     const { showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
+    const { getInvestmentWorkspaceData } = await server.ssrLoadModule("/src/modules/investments.js");
     showAuthenticatedShell({ id: "owner", email: "sample@example.invalid" }, {
       profile: { onboarding_completed_at: "2026-01-01" },
       retirementAccounts: [{ id: "epf-1", account_type: "epf", name: "EPF", balance: 0 }]
@@ -59,12 +60,22 @@ test("retirement navigation opens the EPF passbook form in the private workspace
     const mobile = app.innerHTML.split('<nav class="mobile-nav"')[1].split("</nav>")[0];
     assert.match(sidebar, /data-page="retirement"[^>]*>[\s\S]*?<span>Retirement<\/span>/);
     assert.match(mobile, /data-page="retirement"[^>]*>[\s\S]*?<span>Retirement<\/span>/);
-    listeners.click({ target: { closest(selector) {
-      return selector === "[data-page]" ? { dataset: { page: "retirement" } } : null;
+    assert.doesNotMatch(mobile, /data-page="epf-passbook"/);
+    const navigate = (page) => listeners.click({ target: { closest(selector) {
+      return selector === "[data-page]" ? { dataset: { page } } : null;
     } } });
+    navigate("epf-passbook");
+    assert.equal(getInvestmentWorkspaceData().retirementAccounts[0].id, "epf-1");
+    navigate("retirement");
+    assert.match(app.innerHTML, /data-page="epf-passbook">Upload your EPF/);
+    assert.doesNotMatch(app.innerHTML, /id="epf-passbook-form"/);
+    navigate("epf-passbook");
     assert.match(app.innerHTML, /id="epf-passbook-form"/);
     assert.match(app.innerHTML, /name="passbook" type="file" accept="\.pdf,application\/pdf"/);
     assert.match(app.innerHTML, /value="epf-1">EPF/);
+    assert.match(app.innerHTML, /data-page="retirement">Back to Retirement/);
+    navigate("retirement");
+    assert.doesNotMatch(app.innerHTML, /id="epf-passbook-form"/);
   } finally {
     await server.close();
     for (const name of globals) {

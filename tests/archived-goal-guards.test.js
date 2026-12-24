@@ -405,7 +405,7 @@ test("authenticated goal lifecycle works with the complete database schema", asy
     const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url)))
       .filter((name) => name.endsWith(".sql")).sort();
     for (const migration of migrations) {
-      if (migration === "20261224000500_reconcile_goal_achievement.sql") {
+      if (migration === "20261224162700_reconcile_goal_achievement.sql") {
         await db.query("insert into auth.users(id) values ($1)", [owner]);
         await db.query(`insert into public.financial_goals(id,user_id,name,target_amount,status,achieved_at,achievement_date_unknown)
           values ($1,$3,'Underfunded',100,'completed',now(),true),

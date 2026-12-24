@@ -1,4 +1,4 @@
-import { getInvestmentAssetRecords, getPolicyInsuranceType, isHealthInsuranceType, isIgnoredTransaction, isLiabilityPayment, isLifeInsuranceType, isMotorInsuranceType, isTermInsuranceType, transactionCashflowMonth } from "./finance.js";
+import { getInvestmentAssetRecords, getPolicyInsuranceType, isHealthInsuranceType, isIgnoredTransaction, isLiabilityPayment, isLifeInsuranceType, isMotorInsuranceType, isTermInsuranceType, salaryForMonth, transactionCashflowMonth } from "./finance.js";
 import { getEmergencyFund, isEmergencyGoal, isGoalAchieved } from "./goals.js";
 import { formatInvestmentName } from "../lib/name-formatting.js";
 
@@ -115,10 +115,17 @@ export function calculateFinancialHealth(data, now = new Date()) {
       .reduce((sum, payment) => sum + Math.round(validAmount(payment.amount) * 100), 0);
     return paidPaise < Math.round(validAmount(liability.emi_amount) * 100);
   });
-  const paymentDataAvailable = data.transactionsAvailable !== false && data.liabilityPaymentsAvailable !== false;
-  const debt = !expectedPayments.length ? 25 : !paymentDataAvailable ? null : !missingPayments.length ? 25
+  const salaryRecorded = data.transactionsAvailable !== false && salaryForMonth(transactions, month, today) > 0;
+  const salaryDataAvailable = data.transactionsAvailable !== false
+    && data.incomeCategoriesAvailable !== false && data.quickTransactionsAvailable !== false;
+  const paymentDataAvailable = data.liabilityPaymentsAvailable !== false;
+  const debt = data.transactionsAvailable === false ? null : !salaryRecorded ? salaryDataAvailable ? 0 : null
+    : !expectedPayments.length ? 25 : !paymentDataAvailable ? null : !missingPayments.length ? 25
     : missingPayments.length === 1 && missingPayments.length < expectedPayments.length ? 10 : 0;
-  const debtHint = !expectedPayments.length ? "" : data.transactionsAvailable === false ? "Transactions are unavailable."
+  const debtHint = data.transactionsAvailable === false ? "Transactions are unavailable."
+    : !salaryRecorded && !salaryDataAvailable ? "Salary transaction data is unavailable."
+    : !salaryRecorded ? "Record salary for this month to calculate the debt management score."
+    : !expectedPayments.length ? ""
     : data.liabilityPaymentsAvailable === false ? "EMI transaction classifications are unavailable."
     : missingPayments.length ? `This month's EMI payments are missing or below the recorded amount for: ${missingPayments.map((liability) => String(liability.name || "").trim() || "Unnamed liability").join(", ")}.`
     : "";
@@ -141,7 +148,7 @@ export function calculateFinancialHealth(data, now = new Date()) {
   const parts = [
     { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds divided by average monthly income from up to 3 recorded months." },
     { label: "Insurance protection", score: insurance, max: 20, hint: insuranceHint, detail: "Points for recorded health, term, life and vehicle insurance policies." },
-    { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "This month's recorded EMI payments through today compared with the EMI amount for each liability." },
+    { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "Requires this month's salary; compares recorded EMI payments through today with each liability's EMI amount." },
     { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Current month's contributions through today to investments assigned to active, under-target non-emergency goals." }
   ];
   const score = parts.reduce((sum, part) => sum + (part.score ?? 0), 0);

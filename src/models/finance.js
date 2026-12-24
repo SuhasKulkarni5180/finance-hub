@@ -167,7 +167,7 @@ export function transactionCashflowMonth(transaction) {
   return /^\d{4}-\d{2}$/.test(month) ? month : null;
 }
 
-function salaryForMonth(transactions, month, throughDate = null) {
+export function salaryForMonth(transactions, month, throughDate = null) {
   const linkedSalaries = new Set(transactions.filter((transaction) => transaction.source === "quick"
     && transaction.quick_category === "salary" && transaction.statement_transaction_id)
     .map((transaction) => transaction.statement_transaction_id));

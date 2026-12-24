@@ -173,9 +173,14 @@ function demoGoalCurrent(goal) {
 
 function recordDemoAchievements() {
   for (const goal of demoGoals) {
-    if (goal.status !== "archived" && !goal.achieved_at
-      && goal.target_amount > 0 && demoGoalCurrent(goal) >= goal.target_amount) {
-      goal.achieved_at = new Date().toISOString();
+    if (goal.status !== "archived") {
+      const current = demoGoalCurrent(goal);
+      const target = Number(goal.target_amount) || 0;
+      if (target > 0 && current >= target && !goal.achieved_at) {
+        goal.achieved_at = new Date().toISOString();
+      } else if (target > 0 && current < target && goal.achieved_at) {
+        goal.achieved_at = null;
+      }
     }
   }
 }

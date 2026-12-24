@@ -397,6 +397,15 @@ test("authenticated goal lifecycle works with the complete database schema", asy
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
     await db.exec("set role authenticated");
     await db.query("insert into public.financial_goals(id,user_id,name,target_amount) values ($1,$2,'Synthetic goal',100)", [goal, owner]);
+    const liquid = JSON.stringify({ name: "Synthetic savings", current_value: 50 });
+    const savings = (await db.query("select public.save_financial_asset_with_goal('savings_account',null,$1::jsonb,null,null,false) as result", [liquid])).rows[0].result;
+    assert.equal(savings.goal_id, null);
+    assert.equal((await db.query("select count(*)::int as n from public.asset_allocations where user_id=$1", [owner])).rows[0].n, 0);
+    await db.query("select public.save_financial_asset_with_goal('savings_account',$1,$2::jsonb,$3,null,false)", [savings.asset_id, liquid, goal]);
+    assert.equal((await db.query("select count(*)::int as n from public.asset_allocations where user_id=$1", [owner])).rows[0].n, 1);
+    await db.query("select public.save_financial_asset_with_goal('savings_account',$1,$2::jsonb,null,null,false)", [savings.asset_id, liquid]);
+    assert.equal((await db.query("select count(*)::int as n from public.asset_allocations where user_id=$1", [owner])).rows[0].n, 0);
+    await db.query("delete from public.financial_accounts where id=$1", [savings.asset_id]);
     const newAsset = JSON.stringify({ name: "New goal RD", current_value: 10 });
     const newGoal = JSON.stringify({ name: "New wealth goal", target_amount: 100, wealth_type: "uncommitted" });
     const created = (await db.query("select public.save_asset_with_wealth_goal('rd',null,$1::jsonb,null,$2::jsonb,false,null) as result", [newAsset, newGoal])).rows[0].result;

@@ -7,6 +7,8 @@ dist/
 supabase/.temp/
 .vercel/
 coverage/
+build.log
+test-output.txt
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*

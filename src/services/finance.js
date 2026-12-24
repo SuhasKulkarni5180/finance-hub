@@ -205,7 +205,7 @@ export async function saveFinancialAssetWithGoal({
   if (goalId && newGoal) {
     throw new Error("Choose an existing goal or create a new one, not both.");
   }
-  if (!["epf", "nps"].includes(assetType) && !goalId && !newGoal && !(assetId && keepGoalAllocations)) {
+  if (!["savings_account", "epf", "nps"].includes(assetType) && !goalId && !newGoal && !(assetId && keepGoalAllocations)) {
     throw new Error("Choose an existing goal or create a new goal for this investment.");
   }
 

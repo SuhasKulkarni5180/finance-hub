@@ -18,6 +18,7 @@ import {
   summarizeTransactions
 } from "../src/models/finance.js";
 import { cacheInvestmentAssets, renderInvestmentAssetDialog, renderInvestments } from "../src/modules/investments.js";
+import { getDemoInvestmentData, resetDemoInvestments, saveDemoInvestment } from "../src/modules/demo-investments.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
 import { renderWealth } from "../src/modules/wealth.js";
 import { getFinancialGoal, renderGoals, resetDemoGoals, saveDemoGoal } from "../src/modules/goals.js";
@@ -1078,7 +1079,7 @@ test("dashboard includes emergency funding in assets and separates retirement", 
   assert.doesNotMatch(demo, /chart-wrap|date-range|Asset allocation|A small insight/);
 });
 
-test("investments groups cash and market assets without retirement accounts", () => {
+test("investments place savings in liquid assets below other investments", () => {
   const html = renderInvestments({
     demo: false,
     data: {
@@ -1099,10 +1100,14 @@ test("investments groups cash and market assets without retirement accounts", ()
     }
   });
 
-  const cashPosition = html.indexOf("Cash and deposits");
+  const cashPosition = html.indexOf("Deposits");
   const marketPosition = html.indexOf("Market investments");
+  const liquidPosition = html.indexOf("<h2>Liquid assets</h2>");
   assert.ok(cashPosition >= 0);
   assert.ok(cashPosition < marketPosition);
+  assert.ok(liquidPosition > html.indexOf("<h3>Zerodha Kite</h3>"));
+  assert.match(html.slice(liquidPosition), /BANK SAVINGS[\s\S]*No goal assigned/);
+  assert.doesNotMatch(html.slice(0, liquidPosition), /BANK SAVINGS/);
   assert.doesNotMatch(html, />Retirement<\/h3>|EPF|NPS/);
   assert.equal((html.match(/class="investment-asset-class"/g) || []).length, 2);
   assert.match(html, /Investment assets<\/span><strong>₹66,220<\/strong><small>4 tracked assets/);
@@ -1152,14 +1157,14 @@ test("finance sections expose create forms and goal-aware investment entry", () 
   assert.match(assetForm, /Assign this asset to a goal/);
   assert.match(assetForm, /Select Existing Goal/);
   assert.match(assetForm, /Create New Goal/);
-  assert.doesNotMatch(assetForm, /No Goal|value="no_goal"/);
-  assert.match(assetForm, /value="existing" selected/);
+  assert.match(assetForm, /value="no_goal" selected/);
   const noGoals = renderInvestmentAssetDialog({ goals: [] }, null, "savings_account", ["savings_account"]);
-  assert.match(noGoals, /value="create_new" selected/);
+  assert.match(noGoals, /value="no_goal" selected/);
   const unassigned = renderInvestmentAssetDialog({ goals: [] }, {
     type: "savings_account", recordId: "legacy", name: "Existing", value: 100, goalAllocations: []
   });
-  assert.doesNotMatch(unassigned, /value="no_goal"|value="keep"/);
+  assert.match(unassigned, /value="no_goal" selected/);
+  assert.doesNotMatch(unassigned, /value="keep"/);
   const assigned = renderInvestmentAssetDialog({ goals: [] }, {
     type: "savings_account", recordId: "existing", name: "Existing", value: 100,
     goalAllocations: [{ goalId: "goal-1", goalName: "Existing", percent: 100 }]
@@ -1167,11 +1172,30 @@ test("finance sections expose create forms and goal-aware investment entry", () 
   assert.match(assigned, /value="keep" selected/);
   const retirement = renderInvestmentAssetDialog({ goals: [] }, null, "epf", ["epf"]);
   assert.match(retirement, /value="no_goal" selected/);
+  const deposit = renderInvestmentAssetDialog({ goals: [] }, null, "rd", ["savings_account", "rd"]);
+  assert.match(deposit, /value="no_goal"\s+disabled hidden/);
+  assert.match(deposit, /value="create_new" selected/);
   assert.doesNotMatch(assetForm, /<option value="epf"|<option value="nps"/);
   assert.match(protectionPage, /id="protection-policy-dialog"/);
   assert.match(renderProtectionPolicyDialog(), /Health Insurance/);
   assert.match(liabilityPage, /id="liability-dialog"/);
   assert.match(renderLiabilityDialog(), /Original loan amount/);
+});
+
+test("demo savings can be saved without a goal while deposits still require one", () => {
+  resetDemoInvestments();
+  resetDemoGoals();
+  try {
+    const asset = { name: "Sample savings", current_value: 250 };
+    saveDemoInvestment({ assetType: "savings_account", asset });
+    const saved = getDemoInvestmentData();
+    assert.equal(saved.accounts[0].balance, 250);
+    assert.ok(saved.goals.every((goal) => goal.linked_assets.every((entry) => entry.financial_account_id !== saved.accounts[0].id)));
+    assert.throws(() => saveDemoInvestment({ assetType: "rd", asset }), /goal/i);
+  } finally {
+    resetDemoInvestments();
+    resetDemoGoals();
+  }
 });
 
 test("retirement page uses the saved EPF and NPS accounts", () => {

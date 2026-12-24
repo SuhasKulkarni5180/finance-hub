@@ -12,6 +12,7 @@ import { initializeCreditBillSplitRoutes } from "./routes/credit-bill-split.js";
 import { initializeZerodhaRoutes } from "./routes/zerodha.js";
 import { initializeCoinRoutes } from "./routes/coin.js";
 import { initializeQuickAddRoutes } from "./routes/quick-add.js";
+import { initializeSettingsRoutes } from "./routes/settings.js";
 import { initializeInstall } from "./lib/install.js";
 import { initializeDocumentUploadControls } from "./lib/document-upload-controls.js";
 
@@ -28,6 +29,7 @@ initializeCreditBillSplitRoutes();
 initializeZerodhaRoutes();
 initializeCoinRoutes();
 initializeQuickAddRoutes();
+initializeSettingsRoutes();
 initializeAuth().catch((error) => {
   console.error("Authentication initialization failed:", error);
   showWelcome();

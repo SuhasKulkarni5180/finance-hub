@@ -19,7 +19,7 @@ import {
 import { cacheInvestmentAssets, renderInvestmentAssetDialog, renderInvestments } from "../src/modules/investments.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
 import { renderWealth } from "../src/modules/wealth.js";
-import { renderGoals } from "../src/modules/goals.js";
+import { getFinancialGoal, renderGoals, resetDemoGoals, saveDemoGoal } from "../src/modules/goals.js";
 import { renderLiabilities, renderLiabilityDialog } from "../src/modules/liabilities.js";
 import { renderProtection, renderProtectionPolicyDialog } from "../src/modules/protection.js";
 import { renderRetirement } from "../src/modules/retirement.js";
@@ -40,7 +40,32 @@ import {
 import { lockIncome } from "../src/lib/income-privacy.js";
 import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
-import { calculateOverviewAllocationDetails } from "../src/models/goals.js";
+import { calculateOverviewAllocationDetails, validateGoalDates } from "../src/models/goals.js";
+
+test("goal dates are optional, editable and shown without inventing legacy start dates", () => {
+  resetDemoGoals();
+  try {
+    validateGoalDates(null, "2030-01-01");
+    validateGoalDates("2026-01-01", "2026-01-01");
+    assert.throws(() => validateGoalDates("2026-02-30", null), /valid goal dates/);
+    assert.throws(() => validateGoalDates("2030-01-02", "2030-01-01"), /End date must be on or after/);
+    const values = { name: "Dated example", target_amount: 100, category: "other",
+      start_date: "2026-01-02", target_date: "2030-12-31" };
+    const id = saveDemoGoal(null, values);
+    let html = renderGoals({ demo: true });
+    assert.match(html, /Start date: <strong>2 Jan 2026<\/strong>/);
+    assert.match(html, /End date: <strong>31 Dec 2030<\/strong>/);
+    assert.equal(getFinancialGoal(id).start_date, "2026-01-02");
+    saveDemoGoal(id, { ...values, start_date: null, target_date: "2031-01-01" });
+    html = renderGoals({ demo: true });
+    assert.doesNotMatch(html, /Start date: <strong>2 Jan 2026<\/strong>/);
+    assert.match(html, /End date: <strong>1 Jan 2031<\/strong>/);
+    assert.equal(getFinancialGoal(id).start_date, null);
+    assert.throws(() => saveDemoGoal(id, { ...values, start_date: "2031-01-01" }), /End date must be on or after/);
+  } finally {
+    resetDemoGoals();
+  }
+});
 
 test("overview orders summary cards before health, wealth, goals, and review", () => {
   for (const demo of [false, true]) {

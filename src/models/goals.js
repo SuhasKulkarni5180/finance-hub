@@ -11,6 +11,20 @@ function formatDate(date) {
   }).format(date);
 }
 
+export function validateGoalDates(startDate, endDate) {
+  for (const date of [startDate, endDate]) {
+    if (!date) continue;
+    const parsed = new Date(`${date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith("0000-")
+      || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+      throw new Error("Enter valid goal dates.");
+    }
+  }
+  if (startDate && endDate && startDate > endDate) {
+    throw new Error("End date must be on or after the start date.");
+  }
+}
+
 export function isEmergencyGoal(goal) {
   return String(goal.category || "").toLowerCase().replace(/[\s-]+/g, "_") === "emergency_fund"
     || /emergency\s+(fund|reserve)/i.test(String(goal.name || ""));

@@ -110,7 +110,21 @@ export function renderSettings({ demo }) {
         <div class="settings-actions"><button class="secondary-button" type="button" data-page="about">About and privacy</button>
           <button class="secondary-button" type="button" data-page="install">Install App</button></div>
       </section>
-    </div>`;
+      <section class="card info-card"><h2>Clear financial data</h2>
+        <p>Permanently delete your financial records and import history. Your sign-in, settings and connections stay. Connected services may restore data when synced again.</p>
+        ${demo ? "<p>Available in your private workspace only.</p>" : '<button class="danger-button" type="button" data-action="open-financial-reset">Clear financial data</button>'}
+      </section>
+    </div>
+    ${demo ? "" : `<dialog class="finance-dialog" id="financial-reset-dialog" aria-labelledby="financial-reset-title">
+      <form class="finance-dialog-form" id="financial-reset-form">
+        <div class="finance-dialog-header"><h2 id="financial-reset-title">Clear all financial data?</h2></div>
+        <p>This permanently deletes your transactions, financial accounts, investments, retirement funds, goals, liabilities, policies, snapshots and import history. This cannot be undone.</p>
+        <p>Your sign-in, settings and connections remain. Linked services may import data again when synced.</p>
+        <label class="form-field"><span>Type DELETE to confirm</span><input name="confirmation" autocomplete="off" required></label>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer financial-reset-actions"><button class="secondary-button" type="button" data-action="cancel-financial-reset">Cancel</button><button class="danger-button" type="submit">Delete all financial data</button></div>
+      </form>
+    </dialog>`}`;
 }
 
 export function renderOnboarding(showPrivacy = false) {

@@ -404,6 +404,19 @@ test("authenticated goal lifecycle works with the complete database schema", asy
     await assert.rejects(db.query("select public.save_asset_with_wealth_goal('rd',null,$1::jsonb,null,$2::jsonb,false,$3)", [newAsset, newGoal, "00000000-0000-4000-8000-000000000099"]), /session changed/i);
     await db.query("delete from public.financial_goals where id=$1", [created.goal_id]);
     await db.query("delete from public.financial_accounts where id=$1", [created.asset_id]);
+    const datedGoal = JSON.stringify({ name: "Dated goal", target_amount: 100, wealth_type: "uncommitted",
+      start_date: "2026-01-01", target_date: "2030-12-31" });
+    const dated = (await db.query("select public.save_asset_with_goal_dates('rd',null,$1::jsonb,null,$2::jsonb,false,null) as result",
+      [newAsset, datedGoal])).rows[0].result;
+    const savedDates = (await db.query("select to_char(start_date,'YYYY-MM-DD') as start_date, to_char(target_date,'YYYY-MM-DD') as target_date, wealth_type from public.financial_goals where id=$1", [dated.goal_id])).rows[0];
+    assert.deepEqual(savedDates, { start_date: "2026-01-01", target_date: "2030-12-31", wealth_type: "uncommitted" });
+    await db.query("update public.financial_goals set start_date='2027-01-01', target_date='2027-01-01' where id=$1", [dated.goal_id]);
+    await assert.rejects(db.query("update public.financial_goals set target_date='2026-01-01' where id=$1", [dated.goal_id]), /financial_goals_date_order_check/);
+    const invalidGoal = JSON.stringify({ name: "Invalid dates", target_amount: 100, start_date: "2031-01-01", target_date: "2030-01-01" });
+    await assert.rejects(db.query("select public.save_asset_with_goal_dates('rd',null,$1::jsonb,null,$2::jsonb,false,null) as result", [newAsset, invalidGoal]), /financial_goals_date_order_check/);
+    assert.equal((await db.query("select count(*)::int as n from public.financial_goals where name='Invalid dates'")).rows[0].n, 0);
+    await db.query("delete from public.financial_goals where id=$1", [dated.goal_id]);
+    await db.query("delete from public.financial_accounts where id=$1", [dated.asset_id]);
     const saveAsset = (value) => db.query(
       "select public.save_financial_asset_with_goal('rd',null,$1::jsonb,$2,null,false) as result",
       [JSON.stringify({ name: "Synthetic RD", current_value: value }), goal]);

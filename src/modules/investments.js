@@ -178,7 +178,8 @@ function assetDetailsFields(data, asset = null, initialType = "savings_account",
       <label class="form-field"><span>Goal category</span><select name="goalCategory"><option value="">Choose category</option><option value="house_purchase">House purchase</option><option value="car_purchase">Car purchase</option><option value="child_education">Child education</option><option value="emergency_fund">Emergency fund</option><option value="other">Other</option></select></label>
       <label class="form-field"><span>Wealth type</span><select name="goalWealthType"><option value="planned">Planned Wealth</option><option value="uncommitted">Uncommitted Wealth</option></select></label>
       <label class="form-field"><span>Target amount (INR)</span><input name="goalTarget" type="number" min="1" step="0.01"></label>
-      <label class="form-field"><span>Target date <small>Optional</small></span><input name="goalDate" type="date"></label>
+      <label class="form-field"><span>Start date <small>Optional</small></span><input name="goalStartDate" type="date"></label>
+      <label class="form-field"><span>End date <small>Optional</small></span><input name="goalDate" type="date"></label>
     </div>`;
   return `<form class="finance-dialog-form" id="investment-asset-form">
     <div class="finance-dialog-header"><div><p class="eyebrow">${eyebrow}</p><h2>${heading}</h2></div><button class="goal-wizard-close" type="button" aria-label="Close" data-finance-dialog-action="close">×</button></div>

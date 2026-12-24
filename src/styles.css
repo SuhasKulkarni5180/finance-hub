@@ -1663,6 +1663,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .settings-grid .info-card { margin-bottom: 0; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-grid .theme-toggle { width: auto; }
+.financial-reset-actions { flex-wrap: wrap; }
 .goal-status-report .table-wrap { overflow: visible; }
 .goal-status-report .data-table, .goal-status-report .data-table tbody { display: block; width: 100%; }
 .goal-status-report .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -2994,6 +2995,7 @@ body { color: #202137; } /* Contrast ratio: 10.5:1 against white */
 
 /* ==================== PORTRAIT PHONE WITH SIDEBAR HIDDEN: 480px ==================== */
 @media (max-width: 480px) {
+  .settings-grid { grid-template-columns: 1fr; }
   .sidebar { 
     position: fixed; 
     left: -248px; 

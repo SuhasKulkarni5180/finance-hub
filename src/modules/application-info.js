@@ -82,9 +82,10 @@ export function renderFinancialHealthGuide(score = "") {
     </section>
     <section class="card info-card">
       <h2>Debt management: 25 points</h2>
+      <p>Without a salary recorded for this month, this component scores 0. Salary is counted through today in its budget month, including Quick Add or salary-classified statement transactions.</p>
       <p>For each liability with a positive EMI amount, the app adds this month's linked EMI transactions through today and compares them with its recorded EMI amount. Missing or partial payments are listed by liability. This check includes payments not yet due and does not establish whether an EMI is overdue.</p>
-      <ul><li>All expected EMIs recorded in full, or no expected EMIs: 25 points</li><li>One incomplete EMI and at least one fully recorded: 10 points</li><li>Two or more incomplete EMIs, or none fully recorded: 0 points</li></ul>
-      <p>Income is not used in this score. If transactions or EMI classifications are unavailable, the score cannot be calculated.</p>
+      <ul><li>With salary recorded, all expected EMIs recorded in full, or no expected EMIs: 25 points</li><li>With salary recorded, one incomplete EMI and at least one fully recorded: 10 points</li><li>Without salary, two or more incomplete EMIs, or none fully recorded: 0 points</li></ul>
+      <p>If salary data, transactions, or required EMI classifications are unavailable, the score cannot be calculated.</p>
     </section>
     <section class="card info-card">
       <h2>Investment discipline: 25 points</h2>

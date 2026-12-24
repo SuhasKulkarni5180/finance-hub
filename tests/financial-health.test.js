@@ -80,7 +80,7 @@ function workspace() {
         transaction_classification: "investment", investment_account_id: "investment-1"
       })),
       ...["09", "10", "11", "12"].flatMap((month) => [
-        { transaction_date: `2026-${month}-05`, direction: "credit", amount: 100000, transaction_classification: "income" },
+        { transaction_date: `2026-${month}-05`, direction: "credit", amount: 100000, transaction_classification: "income", income_category: "salary" },
         { transaction_date: `2026-${month}-05`, direction: "debit", amount: 10000, transaction_classification: "emi", liability_id: "loan-1" }
       ])
     ]
@@ -204,7 +204,8 @@ test("matched quick entries do not double-count a partial EMI", () => {
     transaction_classification: "emi", liability_id: "loan-1" };
   const quick = { ...statement, id: "quick", source: "quick", transaction_type: "liability",
     statement_transaction_id: "statement" };
-  data.transactions = [statement, quick];
+  data.transactions = [statement, quick, { transaction_date: "2026-12-01", direction: "credit", amount: 100000,
+    transaction_classification: "income", income_category: "salary" }];
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 0);
   data.transactions.push({ ...statement, id: "another" });
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
@@ -285,7 +286,7 @@ test("emergency scoring uses income rather than expenses and handles zero or mis
   data.transactions.filter((transaction) => transaction.direction === "credit").forEach((transaction) => { transaction.amount = 0; });
   const zeroIncome = calculateFinancialHealth(data, now);
   assert.equal(zeroIncome.parts[0].score, null);
-  assert.equal(zeroIncome.score, 70);
+  assert.equal(zeroIncome.score, 45);
   assert.equal(zeroIncome.incomplete, true);
   assert.match(renderFinancialHealth(zeroIncome), /class="health-score--dark-red">0 \/ 30/);
   data.cashflow.splice(0, 1);
@@ -302,17 +303,19 @@ test("scores an emergency fund from one recorded month of transaction income", (
   const result = calculateFinancialHealth(data, now);
   assert.equal(result.parts[0].score, 30);
   assert.match(result.parts[0].hint, /Based on 1 recorded month/);
-  assert.equal(result.score, 100);
+  assert.equal(result.score, 75);
   assert.equal(result.incomplete, false);
 });
 
-test("debt scoring counts full linked payments through today without requiring income", () => {
+test("debt scoring counts full linked payments through today when salary is recorded", () => {
   const data = workspace();
   data.liabilities = [{ id: "loan-1", name: "Home", emi_amount: 10000 },
     { id: "loan-2", name: "Car", emi_amount: 20000 },
     { id: "loan-3", name: "Phone", emi_amount: 10000 }];
-  data.transactions = [{ transaction_date: "2026-12-05", direction: "debit", amount: 10000,
-    transaction_classification: "emi", liability_id: "loan-1" }];
+  data.transactions = [
+    { transaction_date: "2026-12-01", direction: "credit", amount: 100000, transaction_classification: "income", income_category: "salary" },
+    { transaction_date: "2026-12-05", direction: "debit", amount: 10000, transaction_classification: "emi", liability_id: "loan-1" }
+  ];
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 0);
   data.transactions.push(
     { transaction_date: "2026-11-05", direction: "debit", amount: 20000, transaction_classification: "emi", liability_id: "loan-2" },
@@ -325,6 +328,40 @@ test("debt scoring counts full linked payments through today without requiring i
   data.transactions.push({ transaction_date: "2026-12-10", direction: "debit", amount: 8000, transaction_classification: "emi", liability_id: "loan-2" });
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 10);
   data.transactions.push({ transaction_date: "2026-12-10", direction: "debit", amount: 10000, transaction_classification: "emi", liability_id: "loan-3" });
+  assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
+});
+
+test("debt score requires salary for the current budget month", () => {
+  const data = { liabilities: [], transactions: [] };
+  let debt = calculateFinancialHealth(data, now).parts[2];
+  assert.equal(debt.score, 0);
+  assert.match(debt.hint, /Record salary for this month/);
+  data.transactions = [
+    { transaction_date: "2026-12-01", direction: "credit", transaction_classification: "income", income_category: "bonus", amount: 100 },
+    { transaction_date: "2026-11-30", direction: "credit", transaction_classification: "income", income_category: "salary", amount: 100 },
+    { transaction_date: "2026-12-13", direction: "credit", transaction_classification: "income", income_category: "salary", amount: 100 },
+    { transaction_date: "2026-12-01", direction: "credit", transaction_classification: "income", income_category: "salary", amount: 0 }
+  ];
+  assert.equal(calculateFinancialHealth(data, now).parts[2].score, 0);
+  const salary = { transaction_date: "2026-12-05", direction: "credit", transaction_classification: "income", income_category: "salary", amount: 100 };
+  data.transactions.push(salary);
+  debt = calculateFinancialHealth(data, now).parts[2];
+  assert.equal(debt.score, 25);
+  assert.equal(debt.hint, "");
+  salary.category = "ignore";
+  assert.equal(calculateFinancialHealth(data, now).parts[2].score, 0);
+});
+
+test("debt score reports unavailable salary data instead of assuming no salary", () => {
+  for (const flag of ["transactionsAvailable", "incomeCategoriesAvailable", "quickTransactionsAvailable"]) {
+    const data = { liabilities: [], transactions: [], [flag]: false };
+    const debt = calculateFinancialHealth(data, now).parts[2];
+    assert.equal(debt.score, null);
+    assert.match(debt.hint, /unavailable/);
+  }
+  const data = { liabilities: [], quickTransactionsAvailable: false, transactions: [
+    { transaction_date: "2026-12-05", direction: "credit", transaction_classification: "income", income_category: "salary", amount: 100 }
+  ] };
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
 });
 
@@ -353,17 +390,18 @@ test("health scores use the salary budget month without counting a linked entry 
   data.transactions = [{ ...salary, budget_month: "2027-01-01" }, emi];
   health = calculateFinancialHealth(data, now);
   assert.equal(health.parts[0].score, null);
-  assert.equal(health.parts[2].score, 25);
+  assert.equal(health.parts[2].score, 0);
+  assert.match(health.parts[2].hint, /Record salary for this month/);
 });
 
 test("future-dated salaries are excluded even when assigned to this month", () => {
   const data = workspace();
   data.transactions = [{ source: "quick", transaction_date: "2026-12-13", budget_month: "2026-12-01",
-    direction: "credit", transaction_classification: "income", amount: 100000 }];
+    direction: "credit", transaction_classification: "income", quick_category: "salary", amount: 100000 }];
   const health = calculateFinancialHealth(data, now);
   assert.equal(health.parts[0].score, null);
   assert.equal(health.parts[2].score, 0);
-  assert.match(health.parts[2].hint, /EMI payments are missing/);
+  assert.match(health.parts[2].hint, /Record salary for this month/);
 });
 
 test("reports missing EMI transactions and handles no recorded loans", () => {
@@ -375,7 +413,7 @@ test("reports missing EMI transactions and handles no recorded loans", () => {
   data.liabilities = [];
   assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
   data.transactionsAvailable = false;
-  assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
+  assert.equal(calculateFinancialHealth(data, now).parts[2].score, null);
   data.liabilities = [{ id: "loan-1", emi_amount: 10000 }];
   debt = calculateFinancialHealth(data, now).parts[2];
   assert.equal(debt.score, null);
@@ -451,7 +489,7 @@ test("shows simple category scores and missing-data explanations", () => {
   assert.match(card, /At least 1 month of income in transactions is required/);
   assert.match(card, /18 \/ 20/);
   assert.match(card, /Missing: Life insurance/);
-  assert.match(card, /EMI payments are missing or below the recorded amount/);
+  assert.match(card, /Record salary for this month/);
   assert.match(card, /No investments found in Investments/);
   assert.match(card, /18 \/ 100/);
   assert.match(card, /Based on available data/);

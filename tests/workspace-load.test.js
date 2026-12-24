@@ -142,6 +142,41 @@ test("investments navigation and Zerodha controls use the private workspace", as
   }
 });
 
+test("Zerodha service reports safe function errors without exposing unexpected responses", async () => {
+  const originalUrl = process.env.VITE_SUPABASE_URL;
+  const originalKey = process.env.VITE_SUPABASE_ANON_KEY;
+  process.env.VITE_SUPABASE_URL = "https://example.invalid";
+  process.env.VITE_SUPABASE_ANON_KEY = "synthetic-public-key";
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  let client;
+  try {
+    const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
+    const { runZerodhaAction } = await server.ssrLoadModule("/src/services/zerodha.js");
+    client = getSupabaseClient();
+    let response;
+    Object.defineProperty(client, "functions", { value: { async invoke() {
+      return { data: null, error: { name: "FunctionsHttpError", context: response } };
+    } } });
+    response = Response.json({ error: "Missing server environment variable: KITE_API_KEY" }, { status: 400 });
+    await assert.rejects(runZerodhaAction("connect"), /Missing server environment variable: KITE_API_KEY/);
+    response = Response.json({ message: "Invalid JWT" }, { status: 401 });
+    await assert.rejects(runZerodhaAction("connect"), /not authorized.*Sign in again/);
+    response = Response.json({ error: "unexpected private details" }, { status: 500 });
+    await assert.rejects(runZerodhaAction("connect"), (error) => (
+      /HTTP 500/.test(error.message) && !error.message.includes("private details")
+    ));
+    response = new Response("not JSON", { status: 502 });
+    await assert.rejects(runZerodhaAction("connect"), /HTTP 502/);
+  } finally {
+    if (client) await client.auth.dispose();
+    await server.close();
+    if (originalUrl === undefined) delete process.env.VITE_SUPABASE_URL;
+    else process.env.VITE_SUPABASE_URL = originalUrl;
+    if (originalKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
+    else process.env.VITE_SUPABASE_ANON_KEY = originalKey;
+  }
+});
+
 test("retirement navigation opens the separate EPF passbook page", async () => {
   const globals = ["document", "window", "sessionStorage"];
   const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));

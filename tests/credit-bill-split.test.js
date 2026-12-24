@@ -171,7 +171,7 @@ test("PostgreSQL saves, replaces and removes bill splits atomically with ownersh
     }
     await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
     await db.query(`insert into public.liabilities(id,user_id,category,name,original_loan_amount,outstanding_principal,emi_amount)
-      values ($1,$2,'phone_emi','Phone',3000,3000,300)`, [loan, owner]);
+      values ($1,$2,'credit_card_emi','Phone',3000,3000,300)`, [loan, owner]);
     await db.query(`insert into public.financial_accounts(id,user_id,name,account_type,balance)
       values ($1,$2,'Deposit','rd',1000),($3,$4,'Other','rd',1000)`, [asset, owner, foreignAsset, other]);
     await db.query(`insert into public.bank_transactions(id,user_id,account_label,transaction_date,description,direction,amount,category,transaction_classification,dedupe_key)
@@ -305,7 +305,7 @@ test("PostgreSQL saves, replaces and removes bill splits atomically with ownersh
     const roundedParent = "00000000-0000-4000-8000-000000000011";
     const roundedLoan = "00000000-0000-4000-8000-000000000012";
     await db.query(`insert into public.liabilities(id,user_id,category,name,original_loan_amount,outstanding_principal,emi_amount)
-      values ($1,$2,'phone_emi','Synthetic phone',15000,15000,7000)`, [roundedLoan, owner]);
+      values ($1,$2,'credit_card_emi','Synthetic phone',15000,15000,7000)`, [roundedLoan, owner]);
     await db.query(`insert into public.bank_transactions(id,user_id,account_label,transaction_date,description,direction,amount,category,transaction_classification,dedupe_key)
       values ($1,$2,'Bank','2026-12-01','CC BillPay rounded','debit',9030.49,'fuel','expense',repeat('f',64))`, [roundedParent, owner]);
     const roundedParts = [{ kind: "expense", target: "fuel", amount: "2030" },

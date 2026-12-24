@@ -34,7 +34,7 @@ test("reset atomically clears transaction history, reverses effects, and preserv
     await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
     await db.query("insert into public.financial_accounts(id,user_id,name,account_type,balance) values ($1,$2,'RD','rd',1000)", [account, owner]);
     await db.query("insert into public.retirement_accounts(id,user_id,name,account_type,balance) values ($1,$2,'EPF','epf',500)", [retirement, owner]);
-    await db.query("insert into public.liabilities(id,user_id,name,category,original_loan_amount,outstanding_principal,emi_amount) values ($1,$2,'Loan','phone_emi',1000,1000,100)", [loan, owner]);
+    await db.query("insert into public.liabilities(id,user_id,name,category,original_loan_amount,outstanding_principal,emi_amount) values ($1,$2,'Loan','credit_card_emi',1000,1000,100)", [loan, owner]);
     await db.query(`insert into public.bank_transactions(user_id,account_label,transaction_date,description,direction,amount,category,transaction_classification,investment_account_id,dedupe_key)
       values ($1,'Bank','2026-12-01','RD','debit',100,null,'investment',$2,repeat('a',64))`, [owner, account]);
     await db.query(`insert into public.bank_transactions(user_id,account_label,transaction_date,description,direction,amount,category,transaction_classification,investment_retirement_account_id,dedupe_key)

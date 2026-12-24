@@ -245,6 +245,19 @@ function overviewMetric(label, amount, icon, caption, tone = "positive-text") {
   </div>`;
 }
 
+function overviewMetricWithBreakdown(label, amount, icon, caption, breakdownContent, tone = "positive-text") {
+  return `<div class="metric-box">
+    <div class="metric-box-icon-wrapper">${icon}</div>
+    <div class="metric-box-label">${escapeHtml(label)}</div>
+    <div class="metric-box-value ${tone}">${preciseMoney(amount)}</div>
+    <div class="metric-caption">${escapeHtml(caption)}</div>
+    <details class="overview-breakdown">
+      <summary>View breakdown</summary>
+      ${breakdownContent}
+    </details>
+  </div>`;
+}
+
 function renderPrivateDashboard(data) {
   const {
     accounts = [],
@@ -283,15 +296,48 @@ function renderPrivateDashboard(data) {
   ));
   const emergencyFund = calculateOverviewAllocationDetails({ goalAssetValues: nonRetirementGoalAssets, goals }).emergency;
   const wealthAllocation = calculateOverviewAllocationDetails({ goalAssetValues, goals });
+  const investmentsExcludingEmergency = Math.max(0, investments - emergencyFund);
+  
+  // Build Emergency Fund breakdown (linked assets)
+  const emergencyGoal = goals.find((g) => g.status === "active" && isEmergencyGoal(g));
+  const emergencyFundBreakdown = emergencyGoal && emergencyGoal.linked_assets && emergencyGoal.linked_assets.length > 0
+    ? emergencyGoal.linked_assets.map((link) => {
+        const assetName = link.asset_name || "Asset";
+        const assetTypeLabel = link.asset_type || "";
+        const label = assetTypeLabel ? `${assetName} (${assetTypeLabel})` : assetName;
+        const value = Math.round((Number(link.current_value) || 0) * (Number(link.allocation_percent) || 0) / 100 * 100) / 100;
+        return overviewRow(label, value);
+      }).join("")
+    : "<p class='overview-breakdown-note'>No assets linked to Emergency Fund</p>";
+  
+  // Build Retirement Fund breakdown (EPF/NPS accounts)
+  const retirementFundBreakdown = retirementAccounts.length > 0
+    ? retirementAccounts.map((account) => overviewRow(account.name, Number(account.balance) || 0)).join("")
+    : "<p class='overview-breakdown-note'>No retirement accounts</p>";
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const monthlySalary = calculateMonthlySalaryBalance(transactions, currentMonth);
   const monthlyDataAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false;
   const year = now.getFullYear();
-  const annual = summarizeTransactions(transactions.filter((transaction) => (
+  const prevYear = year - 1;
+  
+  // Income allocation: Dec salary is used for Jan, so include:
+  // - Dec of previous year (allocates to Jan of current year)
+  // - Jan through Dec of current year (allocates to Feb through Jan next year)
+  const annual = summarizeTransactions(transactions.filter((transaction) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(transaction.transaction_date || "")) return false;
+    // Include Dec of prev year OR any month of current year
+    return transaction.transaction_date.startsWith(`${prevYear}-12-`) || transaction.transaction_date.startsWith(`${year}-`);
+  }));
+  
+  // Spending is calendar year: Jan 1 through Dec 31
+  const annualSpending = summarizeTransactions(transactions.filter((transaction) => (
     /^\d{4}-\d{2}-\d{2}$/.test(transaction.transaction_date || "")
     && transaction.transaction_date.startsWith(`${year}-`)
   )));
+  
+  // Label shows the allocation year (Jan current year through Dec current year)
+  const incomeAllocationLabel = `Allocated for ${year}`;
   
   const totalWealth = wealthAllocation.total;
   const plannedPercent = totalWealth > 0 ? Math.round(wealthAllocation.planned / totalWealth * 100) : 0;
@@ -349,15 +395,15 @@ function renderPrivateDashboard(data) {
           <details class="overview-breakdown">
             <summary>View breakdown</summary>
             ${savingsAccounts.length ? overviewRow("Savings & Bank Balances", savings) : ""}
-            ${investmentAccounts.length || holdings.length ? overviewRow("Investments", investments) : ""}
+            ${investmentAccounts.length || holdings.length ? overviewRow("Investments", investmentsExcludingEmergency) : ""}
             ${goals.some((goal) => goal.status === "active" && isEmergencyGoal(goal)) ? overviewRow("Emergency Fund (included in other categories)", emergencyFund) : ""}
             ${otherAccounts.length ? overviewRow("Other Assets", otherAssets) : ""}
             <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
           </details>
         </div>
         ${overviewMetric("Liabilities", netWorth.totalLiabilities, icons.liabilities, "Outstanding loan principal", netWorth.totalLiabilities > 0 ? "negative-text" : "")}
-        ${overviewMetric("Emergency Fund", emergencyFund, icons.cash, "Included in Assets; excludes EPF / NPS")}
-        ${overviewMetric("Retirement Fund", retirementFund, icons.retirement, "EPF / NPS accounts")}
+        ${overviewMetricWithBreakdown("Emergency Fund", emergencyFund, icons.cash, "Included in Assets; excludes EPF / NPS", emergencyFundBreakdown)}
+        ${overviewMetricWithBreakdown("Retirement Fund", retirementFund, icons.retirement, "EPF / NPS accounts", retirementFundBreakdown)}
       </div>
 
       <h2 class="overview-section-label">Protection &amp; cash flow</h2>
@@ -371,7 +417,7 @@ function renderPrivateDashboard(data) {
           </div>
           <div class="metric-box-label">Yearly Income</div>
           <div class="metric-box-value">${monthlyDataAvailable ? sensitiveIncome(preciseMoney(annual.income), "₹ ••••••") : "—"}</div>
-          <div class="metric-caption">${monthlyDataAvailable ? `Recorded income · ${year}` : "Transaction data unavailable"}</div>
+          <div class="metric-caption">${monthlyDataAvailable ? incomeAllocationLabel : "Transaction data unavailable"}</div>
         </div>
         
         <div class="metric-box">
@@ -383,7 +429,7 @@ function renderPrivateDashboard(data) {
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.target}</div>
           <div class="metric-box-label">Spending</div>
-          <div class="metric-box-value">${monthlyDataAvailable ? preciseMoney(annual.expenses + annual.loanPayments) : "—"}</div>
+          <div class="metric-box-value">${monthlyDataAvailable ? preciseMoney(annualSpending.expenses + annualSpending.loanPayments) : "—"}</div>
           <div class="metric-caption">${monthlyDataAvailable ? `Expenses + EMIs · ${year}` : "Transaction data unavailable"}</div>
         </div>
       </div>

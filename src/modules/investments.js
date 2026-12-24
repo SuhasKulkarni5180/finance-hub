@@ -225,15 +225,14 @@ function renderInvestmentPage(data, demo) {
   const assets = cacheInvestmentAssets(data).filter((asset) => !["epf", "nps"].includes(asset.type));
   const liquidAssets = assets.filter((asset) => asset.type === "savings_account");
   const investmentAssets = assets.filter((asset) => asset.type !== "savings_account");
+  const unallocatedAssets = assets.filter((asset) => asset.goalAllocations.length === 0);
   const includedAssets = assets.filter((asset) => !asset.goalAllocations.some((allocation) => allocation.status === "archived"));
   const demoAssetsValue = demo
     ? demoHoldings.reduce((sum, holding) => sum + holdingMetrics(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
     : 0;
-  const totalAssetValue = includedAssets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
-  const includedAssetCount = includedAssets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
-  const assetCaption = assets.length === includedAssets.length
-    ? `${includedAssetCount} tracked assets`
-    : `${includedAssetCount} included ${includedAssetCount === 1 ? "asset" : "assets"} · archived excluded`;
+  const totalAssetValue = unallocatedAssets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
+  const unallocatedAssetCount = unallocatedAssets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
+  const assetCaption = unallocatedAssetCount === 0 ? "No unallocated assets" : `${unallocatedAssetCount} ${unallocatedAssetCount === 1 ? "asset" : "assets"} without goal assignment`;
   const descriptor = demo
     ? "Illustrative holdings and returns. Connect Zerodha or add investments in your private workspace."
     : "Track savings, deposits, mutual funds, and stocks. Savings accounts can be kept without a goal. Retirement accounts are shown separately in Retirement.";
@@ -254,10 +253,10 @@ function renderInvestmentPage(data, demo) {
       metricCard("Broker returns", `${totalPnl >= 0 ? "+" : "−"}${money(Math.abs(totalPnl))}`, `${totalPnl >= 0 ? "↗" : "↘"} ${returnPercent}% on synced holdings`)
     ])}
     ${demo ? `<section class="card demo-deposits">${sectionTitle("Sample deposits funding goals", '<span class="sample-label">Sample data</span>')}
-      <p class="subheading">These illustrative deposits are linked to sample goals. Sign in to manage your own assets and goal allocations.</p>
+      <p class="subheading">These illustrative deposits are linked to sample goals. In your private workspace, goal-linked investments appear in the Goals section. Sign in to manage your own assets and goal allocations.</p>
       ${dataTable(["ASSET", "TYPE", "CURRENT VALUE", "LINKED GOAL"], demoDeposits.map((deposit) => `<tr><td>${escapeHtml(deposit.name)}</td><td>${escapeHtml(deposit.type)}</td><td>${money(deposit.value)}</td><td>${escapeHtml(deposit.goal)}</td></tr>`), "")}
-      <button class="link-button" type="button" data-page="goals">Explore sample goals</button></section>` : `<section class="card">${sectionTitle("Assets funding your goals")}${renderAssetsByClass(investmentAssets)}</section>`}
-    ${demo && investmentAssets.length ? `<section class="card">${sectionTitle("Sample assets you added")}${renderAssetsByClass(investmentAssets)}</section>` : ""}
+      <button class="link-button" type="button" data-page="goals">Explore sample goals</button></section>` : ""}
+    ${demo && unallocatedAssets.length ? `<section class="card">${sectionTitle("Sample assets you added")}${renderAssetsByClass(unallocatedAssets)}</section>` : ""}
     <div class="investment-layout">
       <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
       <section class="card">${sectionTitle("Broker portfolio mix", '<span class="subtle-info" title="Share of synced holdings by current value">i</span>')}
@@ -268,7 +267,7 @@ function renderInvestmentPage(data, demo) {
     <section class="card connect-card"><div><h3>Zerodha Kite</h3><p>${mockConnection ? "Mock mode is active. These imported values are illustrative, not live portfolio data." : "Connect securely through Kite OAuth. Your API secret and access token stay on the server."}</p></div>${zerodhaLinked ? '<button class="secondary-button" data-action="disconnect-zerodha">Disconnect</button>' : ""}<button class="secondary-button" data-action="connect">${zerodhaLinked ? "Sync holdings" : "Connect account"}</button></section>
     ${zerodhaLinked ? `<section class="card connect-card"><div><h3>Zerodha Coin</h3><p>Sync your Coin mutual-fund holdings, SIPs, and recent orders into Finance Hub. These are linked to your existing Kite connection.</p></div><button class="secondary-button" data-action="sync-coin">Sync Coin data</button></section>` : ""}
     `}
-    <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${liquidAssets.length ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No savings accounts added.</p></div>'}</section>
+    <section class="card">${sectionTitle(demo ? "Sample unallocated assets" : "Unallocated assets")}${unallocatedAssets.length || demo ? renderAssetRows(unallocatedAssets.filter((asset) => asset.type === "savings_account")) : '<div class="empty-state"><p>No unallocated savings accounts. Linked investments appear in their respective goal sections.</p></div>'}</section>
     <dialog class="finance-dialog" id="investment-asset-dialog"></dialog>`;
 }
 

@@ -76,7 +76,7 @@ test("financial reset is atomic, owner-scoped, and keeps settings and connection
     await db.query("insert into public.financial_goals(user_id,name,target_amount) values ($1,'Other goal',100)", [other]);
     await db.query("insert into public.retirement_accounts(user_id,account_type,name,balance) values ($1,'epf','Test EPF',100)", [owner]);
     await db.query("insert into public.investment_holdings(user_id,symbol,name) values ($1,'TEST','Test holding')", [owner]);
-    await db.query("insert into public.liabilities(user_id,category,name,original_loan_amount,outstanding_principal) values ($1,'other_loans','Test loan',100,50)", [owner]);
+    await db.query("insert into public.liabilities(user_id,category,name,original_loan_amount,outstanding_principal) values ($1,'other_dues','Test loan',100,50)", [owner]);
     await db.query("insert into public.protection_policies(user_id,category,provider,premium_amount,coverage_amount) values ($1,'health_insurance','Test',10,100)", [owner]);
     await db.query("insert into public.monthly_cashflow(user_id,period_start,income) values ($1,'2026-01-01',100)", [owner]);
     await db.query("insert into public.monthly_net_worth_snapshots(user_id,period_start,assets_total,liabilities_total,net_worth) values ($1,'2026-01-01',100,50,50)", [owner]);
@@ -166,8 +166,8 @@ test("section resets preserve other users and unrelated records", async (t) => {
     await db.query("insert into public.retirement_accounts(id,user_id,account_type,name,balance) values ($1,$2,'epf','EPF',100)", [retirement, owner]);
     await db.query("insert into public.retirement_accounts(user_id,account_type,name,balance) values ($1,'epf','Other',100)", [other]);
     await db.query("insert into public.investment_holdings(user_id,symbol,name) values ($1,'TEST','Test'),($2,'OTHER','Other')", [owner, other]);
-    await db.query("insert into public.liabilities(id,user_id,category,name,original_loan_amount,outstanding_principal,emi_amount) values ($1,$2,'other_loans','Loan',100,100,10)", [loan, owner]);
-    await db.query("insert into public.liabilities(user_id,category,name,original_loan_amount,outstanding_principal) values ($1,'other_loans','Other',100,100)", [other]);
+    await db.query("insert into public.liabilities(id,user_id,category,name,original_loan_amount,outstanding_principal,emi_amount) values ($1,$2,'other_dues','Loan',100,100,10)", [loan, owner]);
+    await db.query("insert into public.liabilities(user_id,category,name,original_loan_amount,outstanding_principal) values ($1,'other_dues','Other',100,100)", [other]);
     await db.query("insert into public.protection_policies(user_id,category,provider,premium_amount,coverage_amount) values ($1,'health_insurance','Test',10,100),($2,'health_insurance','Other',10,100)", [owner, other]);
     await db.query("insert into public.financial_goals(id,user_id,name,target_amount) values ($1,$2,'Goal',1000)", [goal, owner]);
     await db.query("insert into public.financial_goals(user_id,name,target_amount) values ($1,'Other goal',1000)", [other]);

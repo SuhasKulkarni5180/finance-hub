@@ -1,6 +1,6 @@
 import { dataTable, escapeHtml, metricCard, money, pageHeading, preciseMoney, sectionTitle } from "../components/finance-ui.js";
 import { calculateSalaryReserve, incomeCategories, irrelevantCategories, isIgnoredTransaction, isInvestmentContribution, isLiabilityPayment, protectionCategories, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
-import { transactionCategories } from "../lib/statement-parser.js";
+import { isTransactionCategory, transactionCategories } from "../lib/statement-parser.js";
 import { incomePrivacyButton, incomeVisibilityAttributes, sensitiveIncome } from "../lib/income-privacy.js";
 import { banks } from "../lib/document-validation.js";
 import { formatGoalName, formatInvestmentName, normalizeName } from "../lib/name-formatting.js";
@@ -40,6 +40,12 @@ export function getTransactionClassification(transaction) {
   if (transaction.transaction_classification) return transaction.transaction_classification;
   if (transaction.category === "ignore") return "irrelevant";
   return transaction.direction === "credit" ? "income" : "expense";
+}
+
+export function validateStatementExpenseCategories(rows) {
+  if (rows.some((row) => getTransactionClassification(row) === "expense" && !isTransactionCategory(row.category))) {
+    throw new Error("Choose an expense category or another classification for every uncategorized debit.");
+  }
 }
 
 export function setTransactionsAccount(accountLabel) {
@@ -896,9 +902,9 @@ export function renderStatementPreview({
   const tableRows = rows.map((row, index) => {
     const classification = getTransactionClassification(row);
     const categoryOptions = (row.direction === "credit"
-      ? [{ value: "", label: "Income" }, transactionCategories.find(({ value }) => value === "ignore")]
-      : transactionCategories).map(({ value, label }) => (
-      `<option value="${value}" ${selectedExpenseCategory(row) === (value || null) ? "selected" : ""}>${label}</option>`
+      ? [{ value: "", label: "Income" }, ...irrelevantCategories]
+      : [{ value: "", label: "Choose a category" }, ...transactionCategories]).map(({ value, label }) => (
+      `<option value="${value}" ${selectedExpenseCategory(row) === (value || null) ? "selected" : ""}${row.direction === "debit" && !value ? " disabled" : ""}>${label}</option>`
     )).join("");
     const classificationOptions = row.direction === "credit"
       ? [["income", "Income"], ["irrelevant", "Irrelevant"]]

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { categorizeTransaction, parseCsvStatement, parseStatementDate } from "../src/lib/statement-parser.js";
 import { formatTransactionDescription } from "../src/lib/transaction-description.js";
 import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
-import { renderStatementPreview, renderTransactions, setTransactionsMonth } from "../src/modules/transactions.js";
+import { renderStatementPreview, renderTransactions, setTransactionsMonth, validateStatementExpenseCategories } from "../src/modules/transactions.js";
 
 test("shortens recognizable statement narratives without discarding meaningful names or EMI numbers", () => {
   const cases = [
@@ -203,4 +203,41 @@ test("renders extracted transactions as an editable review table", () => {
   assert.match(html, /UPI grocery shop/);
   assert.match(html, /data-preview-category="0"/);
   assert.match(html, /Save 1 transactions/);
+});
+
+test("statement review renders credit and debit entries without missing category options", () => {
+  const rows = [
+    { transaction_date: "2026-12-01", description: "Synthetic salary", direction: "credit", amount: 1000, category: null },
+    { transaction_date: "2026-12-02", description: "Synthetic refund", direction: "credit", amount: 100, category: "ignore" },
+    { transaction_date: "2026-12-03", description: "Synthetic groceries", direction: "debit", amount: 50, category: "groceries" }
+  ];
+  const html = renderStatementPreview({ rows, fileName: "synthetic.pdf", skippedRows: 0, accountLabel: "Bank" });
+  assert.match(html, /Save 3 transactions/);
+  assert.match(html, /data-preview-income-category="0"/);
+  assert.match(html, /value="irrelevant" selected>Irrelevant/);
+  assert.match(html, /data-preview-category="2"/);
+});
+
+test("statement review asks for a category on unrecognized expense debits", () => {
+  const rows = [
+    { transaction_date: "2026-12-01", description: "Unknown merchant", direction: "debit", amount: 100, category: null, transaction_classification: "expense" },
+    { transaction_date: "2026-12-02", description: "Known merchant", direction: "debit", amount: 200, category: "groceries", transaction_classification: "expense" }
+  ];
+  const html = renderStatementPreview({ rows, fileName: "synthetic.pdf", skippedRows: 0, accountLabel: "Bank" });
+  assert.match(html, /data-preview-category="0"[^>]*><option value="" selected disabled>Choose a category<\/option>/);
+  assert.match(html, /data-preview-category="1"[^>]*>[\s\S]*?<option value="groceries" selected>Groceries<\/option>/);
+});
+
+test("statement import requires a valid category only for expense rows", () => {
+  const expense = { direction: "debit", transaction_classification: "expense", category: null };
+  const otherRows = [
+    { direction: "credit", transaction_classification: "income", category: null },
+    { direction: "debit", transaction_classification: "irrelevant", category: "ignore" },
+    { direction: "debit", transaction_classification: "emi", liabilityPaymentSuggested: true, category: null }
+  ];
+  assert.throws(() => validateStatementExpenseCategories([...otherRows, expense]), /Choose an expense category/);
+  expense.category = "ignore";
+  assert.throws(() => validateStatementExpenseCategories([expense]), /Choose an expense category/);
+  expense.category = "groceries";
+  assert.doesNotThrow(() => validateStatementExpenseCategories([...otherRows, expense]));
 });

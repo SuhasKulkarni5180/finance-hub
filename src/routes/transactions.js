@@ -1,5 +1,6 @@
 import { getAuthenticatedUserId, showToast } from "../app.js";
 import { readPdfDocument } from "../lib/pdf-file.js";
+import { isTransactionCategory } from "../lib/statement-parser.js";
 import { setDocumentUploadBusy } from "../lib/document-upload-controls.js";
 import {
   banks, confirmUncertainDocument, detectBankAccountSuffix, inspectDocumentIdentity, resolveDetectedStatementAccount
@@ -15,6 +16,7 @@ import {
   renderStatementPreview,
   renderTransactions,
   getTransactionClassification,
+  validateStatementExpenseCategories,
   setTransactionsAccount,
   setTransactionsMonth,
   setTransactionTab,
@@ -84,6 +86,7 @@ function suggestEmiClassification(rows, available) {
   for (const row of rows) {
     if (
       row.direction === "debit"
+      && row.transaction_classification === "expense"
       && !isCreditBill(row)
       && row.category === "ignore"
       && !row.liability_id
@@ -115,6 +118,7 @@ function updatePreviewClassification(select) {
   const previousClassification = row.transaction_classification || getTransactionClassification(row);
   const classification = select.value;
   if (row.category && previousClassification === "expense") row.expenseCategoryBackup = row.category;
+  if (classification !== "emi") row.liabilityPaymentSuggested = false;
   row.transaction_classification = classification;
   if (classification !== "income") row.income_category = null;
   const activeKind = classification === "investment"
@@ -135,7 +139,7 @@ function updatePreviewClassification(select) {
 
   const categorySelect = document.querySelector(`[data-preview-category="${index}"]`);
   if (classification === "expense") {
-    row.category = row.expenseCategoryBackup || "personal_expenses";
+    row.category = row.expenseCategoryBackup || null;
   } else if (classification === "income") {
     row.category = null;
   } else if (classification === "irrelevant") {
@@ -566,12 +570,12 @@ async function scanStatement(form) {
       console.error("Could not apply remembered statement classifications:", memoryError);
       showToast(memoryError.message || "Could not read remembered categories; this statement is still available to review.");
     }
-    parsed.transactions.forEach((row) => {
-      if (row.transaction_classification === "expense" && row.category) {
-        row.expenseCategoryBackup = row.category;
-      }
-    });
     suggestEmiClassification(parsed.transactions, workspace?.liabilityPaymentsAvailable !== false);
+    parsed.transactions.forEach((row) => {
+      if (row.transaction_classification !== "expense") return;
+      if (isTransactionCategory(row.category)) row.expenseCategoryBackup = row.category;
+      else row.category = null;
+    });
     if (parsed.transactions.length > 2000) {
       throw new Error("This statement contains more than 2,000 transactions. Export a single month and upload it separately.");
     }
@@ -628,6 +632,7 @@ async function saveStatement(dialog) {
         ? "Apply the latest Supabase migration to enable Income subcategories, then reload."
         : "Choose an income source for every transaction classified as Income.");
     }
+    validateStatementExpenseCategories(pendingImport.rows);
     claim = await claimDocumentImport(pendingImport.documentImport);
     await saveDocumentBinding(pendingImport.documentImport.accountKey,
       pendingImport.documentImport.institution, pendingImport.documentImport.suffix, claim.owner);
@@ -800,9 +805,9 @@ export function initializeTransactionRoutes() {
       if (event.target.checked) {
         row.category = null;
       } else {
-        row.category = row.expenseCategoryBackup || "personal_expenses";
-        if (categorySelect) categorySelect.value = row.category;
-        rememberClassification(row, "expense", row.category);
+        row.category = row.expenseCategoryBackup || null;
+        if (categorySelect) categorySelect.value = row.category || "";
+        if (row.category) rememberClassification(row, "expense", row.category);
       }
       const fields = document.querySelector(`[data-preview-investment-fields="${index}"]`);
       fields.hidden = !event.target.checked;
@@ -832,8 +837,9 @@ export function initializeTransactionRoutes() {
       if (event.target.checked) {
         row.category = null;
       } else {
-        row.category = categorySelect.value || "ignore";
-        rememberClassification(row, "expense", row.category);
+        row.category = row.expenseCategoryBackup || null;
+        categorySelect.value = row.category || "";
+        if (row.category) rememberClassification(row, "expense", row.category);
       }
       const liabilitySelect = document.querySelector(`[data-preview-liability="${index}"]`);
       if (liabilitySelect) {
@@ -859,8 +865,11 @@ export function initializeTransactionRoutes() {
       document.querySelector(`[data-preview-liability-fields="${index}"]`).hidden = !event.target.checked;
       const categorySelect = document.querySelector(`[data-preview-category="${index}"]`);
       categorySelect.disabled = event.target.checked;
-      row.category = event.target.checked ? null : categorySelect.value || "ignore";
-      if (!event.target.checked) rememberClassification(row, "expense", row.category);
+      row.category = event.target.checked ? null : row.expenseCategoryBackup || null;
+      if (!event.target.checked) {
+        categorySelect.value = row.category || "";
+        if (row.category) rememberClassification(row, "expense", row.category);
+      }
       const investmentFields = document.querySelector(`[data-preview-investment-fields="${index}"]`);
       if (investmentFields) investmentFields.hidden = true;
       const protectionFields = document.querySelector(`[data-preview-protection-fields="${index}"]`);

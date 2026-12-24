@@ -44,7 +44,7 @@ function updateAssetFormVisibility(form) {
   const goalSelect = existingGoalField.querySelector("select");
   goalSelect.required = goalMode === "existing";
   for (const input of newGoalFields.querySelectorAll("input, select")) {
-    input.required = goalMode === "create_new" && input.name !== "goalDate" && input.name !== "goalCategory";
+    input.required = goalMode === "create_new" && !["goalStartDate", "goalDate", "goalCategory"].includes(input.name);
   }
 }
 
@@ -106,6 +106,7 @@ async function saveAsset(event) {
       category: String(values.get("goalCategory") || ""),
       wealth_type: String(values.get("goalWealthType") || ""),
       target_amount: Number(values.get("goalTarget")),
+      start_date: String(values.get("goalStartDate") || "") || null,
       target_date: String(values.get("goalDate") || "") || null
     }
     : null;

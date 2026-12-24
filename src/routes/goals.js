@@ -14,7 +14,7 @@ import {
   saveDemoGoal
 } from "../modules/goals.js";
 import { showToast } from "../app.js";
-import { isGoalAchieved } from "../models/goals.js";
+import { isGoalAchieved, validateGoalDates } from "../models/goals.js";
 
 const categories = [
   ["house_purchase", "House purchase"],
@@ -44,7 +44,8 @@ function renderGoalEditor(dialog) {
       <label class="form-field"><span>Goal category</span><select name="category"><option value="">Choose category</option>${existingCategory}${categories.map(([value, label]) => `<option value="${value}" ${state.category === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       <label class="form-field"><span>Wealth type</span><select name="wealth_type" required><option value="planned"${state.wealth_type === "planned" ? " selected" : ""}>Planned Wealth</option><option value="uncommitted"${state.wealth_type === "uncommitted" ? " selected" : ""}>Uncommitted Wealth</option></select></label>
       <label class="form-field"><span>Target amount (INR)</span><input name="target_amount" type="number" min="1" step="0.01" required value="${escapeHtml(state.target_amount)}" placeholder="2500000"></label>
-      <label class="form-field"><span>Target date <small>Optional</small></span><input name="target_date" type="date" value="${escapeHtml(state.target_date)}"></label>
+      <label class="form-field"><span>Start date <small>Optional</small></span><input name="start_date" type="date" value="${escapeHtml(state.start_date)}"></label>
+      <label class="form-field"><span>End date <small>Optional</small></span><input name="target_date" type="date" value="${escapeHtml(state.target_date)}"></label>
     </div>
     <p class="goal-wizard-note">Add a goal on its own, or create one together with an investment from the Investments section. Link or change an asset's goal assignment while creating or editing that asset.</p>
     <div class="goal-wizard-footer"><span></span><button class="primary-button" type="submit" ${editorBusy ? "disabled" : ""}>${editorBusy ? "Saving…" : "Save goal"}</button></div>
@@ -71,6 +72,8 @@ function openGoalEditor(goalId, demo) {
     wealth_type: goal?.wealth_type || "planned",
     originalWealthType: goal?.wealth_type ?? null,
     target_amount: goal?.target_amount || "",
+    startDateAvailable: Boolean(goal && Object.hasOwn(goal, "start_date")),
+    start_date: goal?.start_date || "",
     target_date: goal?.target_date || ""
   };
   renderGoalEditor(dialog);
@@ -89,12 +92,14 @@ async function saveGoal(event) {
   const dialog = dialogById("goal-wizard");
   const form = event.target;
   const values = new FormData(form);
+  const startDate = String(values.get("start_date") || "") || null;
   const record = {
     name: String(values.get("name") || "").trim(),
     category: String(values.get("category") || "") || null,
     target_amount: Number(values.get("target_amount")),
     target_date: String(values.get("target_date") || "") || null
   };
+  if (startDate || editorState.startDateAvailable) record.start_date = startDate;
   const wealthType = String(values.get("wealth_type") || "");
   if (!["planned", "uncommitted"].includes(wealthType)) {
     setDialogError(dialog, "Choose a valid wealth type.");
@@ -111,8 +116,14 @@ async function saveGoal(event) {
     setDialogError(dialog, "The target amount must be greater than zero.");
     return;
   }
+  try {
+    validateGoalDates(startDate, record.target_date);
+  } catch (error) {
+    setDialogError(dialog, error.message);
+    return;
+  }
 
-  Object.assign(editorState, record, { wealth_type: wealthType });
+  Object.assign(editorState, record, { start_date: startDate, wealth_type: wealthType });
   editorBusy = true;
   renderGoalEditor(dialog);
   const isDemo = editorState.demo;

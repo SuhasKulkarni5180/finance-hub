@@ -404,8 +404,9 @@ test("investment saving requires a goal and permits matching asset and goal name
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
   try {
     const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
-    const { saveFinancialAssetWithGoal } = await server.ssrLoadModule("/src/services/finance.js");
+    const { createFinancialGoal, saveFinancialAssetWithGoal } = await server.ssrLoadModule("/src/services/finance.js");
     const client = getSupabaseClient();
+    client.auth.getUser = async () => ({ data: { user: { id: "owner" } }, error: null });
     let captured;
     client.rpc = async (name, args) => {
       captured = { name, args };
@@ -420,6 +421,22 @@ test("investment saving requires a goal and permits matching asset and goal name
     assert.equal(result.goal_id, "goal-1");
     assert.equal(captured.args.p_asset.name, "House");
     assert.equal(captured.args.p_new_goal.name, "House");
+    const datedGoal = { name: "House", target_amount: 5000, wealth_type: "planned",
+      start_date: "2026-01-01", target_date: "2030-01-01" };
+    await saveFinancialAssetWithGoal({ assetType: "rd", asset, newGoal: datedGoal, expectedUserId: "owner" });
+    assert.equal(captured.name, "save_asset_with_goal_dates");
+    assert.equal(captured.args.p_new_goal.start_date, datedGoal.start_date);
+    assert.equal(captured.args.p_expected_user_id, "owner");
+    await assert.rejects(saveFinancialAssetWithGoal({
+      assetType: "rd", asset, newGoal: { ...datedGoal, target_date: "2025-01-01" }
+    }), /End date must be on or after/);
+    client.rpc = async () => ({ data: null, error: { code: "PGRST202" } });
+    await assert.rejects(saveFinancialAssetWithGoal({ assetType: "rd", asset, newGoal: datedGoal }), /Goal start dates are not installed/);
+    let insertError = { code: "PGRST204", message: "Could not find the 'start_date' column" };
+    client.from = () => ({ insert: () => ({ select: () => ({ single: async () => ({ error: insertError }) }) }) });
+    await assert.rejects(createFinancialGoal(datedGoal), /Goal start dates are not installed/);
+    insertError = { code: "PGRST204", message: "Could not find another column" };
+    await assert.rejects(createFinancialGoal(datedGoal), (error) => error === insertError);
   } finally {
     await server.close();
     if (originalUrl === undefined) delete process.env.VITE_SUPABASE_URL;

@@ -162,6 +162,10 @@ Goal lifecycle changes require `20261214000000_archived_goal_guards.sql` and `20
 
 Goal wealth classification requires `20261215000000_goal_wealth_type.sql`. Existing goals retain a null value and display as Planned Wealth until changed; new goals default to planned. Overview's allocation breakdown uses goal-eligible assets and preserves each goal's wealth type, including archived goals. Unallocated shares are also uncommitted and are shown separately as available for future allocation, not as available cash. Shared assets are counted once. Goal-eligible wealth can differ from total assets because not every financial account is eligible for goal allocation. Review all pending migrations before deploying; the WhatsApp data-deletion warning below still applies.
 
+Goal start dates require `20261215020000_goal_start_dates.sql`. Start and end dates are optional; the end date uses the existing target date. Existing goals retain their target dates and do not receive inferred start dates. When both dates are set, the end date cannot precede the start date.
+
+**Settings → Clear financial data** requires `20261215030000_reset_financial_data.sql` and its prerequisites. After typing `DELETE`, it permanently removes the signed-in user's financial records, reconciliation and import history in one database transaction. Finish any processing statement or passbook import first. Sign-in, preferences (including remembered categories) and service connections remain; connected services may import records again when synced. The reset does not delete external service data or database backups.
+
 ## Monthly bank statement uploads
 
 Apply migration `20261212000600_document_upload_validation.sql` before using document imports. Choose the bank and upload its statement; the browser detects the account number and uses only its last four characters for account identification. Saved owner-scoped bindings are reused without changing existing records or account labels. The app asks for confirmation before associating an unverified legacy account, and stops if multiple saved accounts match.

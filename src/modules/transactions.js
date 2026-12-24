@@ -273,7 +273,8 @@ function investmentContributionControls(transaction, index, accounts, holdings, 
         <label class="form-field"><span>Goal category</span><select data-preview-new-goal-category="${index}" disabled required><option value="">Choose category</option>${goalCategories}</select></label>
         <label class="form-field"><span>Wealth type</span><select data-preview-new-goal-wealth="${index}" disabled required><option value="planned">Planned Wealth</option><option value="uncommitted">Uncommitted Wealth</option></select></label>
         <label class="form-field"><span>Target amount (INR)</span><input data-preview-new-goal-target="${index}" type="number" min="1" step="0.01" disabled required></label>
-        <label class="form-field"><span>Target date <small>Optional</small></span><input data-preview-new-goal-date="${index}" type="date" disabled></label>
+        <label class="form-field"><span>Start date <small>Optional</small></span><input data-preview-new-goal-start-date="${index}" type="date" disabled></label>
+        <label class="form-field"><span>End date <small>Optional</small></span><input data-preview-new-goal-date="${index}" type="date" disabled></label>
       </div>
     </div>`;
   return `<input type="checkbox" hidden data-preview-investment-toggle="${index}" ${isActive ? "checked" : ""} ${isDisabled ? "disabled" : ""}>

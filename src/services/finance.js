@@ -2,6 +2,7 @@ import { getCurrentUser } from "../lib/auth.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { buildMonthlyCashflow, calculateNetWorth } from "../models/finance.js";
 import { loadBankTransactions } from "./transactions.js";
+import { validateGoalDates } from "../models/goals.js";
 
 async function getOwnerId() {
   const user = await getCurrentUser();
@@ -115,11 +116,35 @@ function rejectManualGoalProgress(values) {
   if (Object.prototype.hasOwnProperty.call(values, "current_amount")) {
     throw new Error("Goal progress is calculated from linked assets and cannot be entered manually.");
   }
+  validateGoalDates(values.start_date, values.target_date);
   return values;
 }
 
-export const createFinancialGoal = (values) => createOwned("financial_goals", rejectManualGoalProgress(values));
-export const updateFinancialGoal = (id, values) => updateOwned("financial_goals", id, rejectManualGoalProgress(values));
+async function saveFinancialGoal(id, values) {
+  const record = rejectManualGoalProgress(values);
+  try {
+    return await (id ? updateOwned("financial_goals", id, record) : createOwned("financial_goals", record));
+  } catch (error) {
+    if (Object.hasOwn(record, "start_date") && ["PGRST204", "42703"].includes(error.code)
+      && String(error.message || "").includes("start_date")) {
+      throw new Error("Goal start dates are not installed in Supabase. Apply the latest migration, then retry.");
+    }
+    throw error;
+  }
+}
+
+export const createFinancialGoal = (values) => saveFinancialGoal(null, values);
+export const updateFinancialGoal = (id, values) => saveFinancialGoal(id, values);
+
+export async function resetFinancialData(expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (!expectedUserId || ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("reset_financial_data", { p_expected_user_id: ownerId });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Clearing financial data requires the latest database migration.");
+  }
+  if (error) throw error;
+}
 export const deleteFinancialGoal = (id) => deleteOwned("financial_goals", id);
 export const archiveFinancialGoal = (id) => updateFinancialGoal(id, { status: "archived" });
 export const restoreFinancialGoal = (id) => updateFinancialGoal(id, { status: "active" });
@@ -185,19 +210,22 @@ export async function saveFinancialAssetWithGoal({
     if (newGoal.wealth_type != null && !["planned", "uncommitted"].includes(newGoal.wealth_type)) {
       throw new Error("Choose a valid wealth type.");
     }
+    validateGoalDates(newGoal.start_date, newGoal.target_date);
     newGoal = {
       ...newGoal,
       name: goalName,
       target_amount: targetAmount,
+      start_date: newGoal.start_date || null,
       target_date: newGoal.target_date || null
     };
   }
 
+  const useGoalDates = Boolean(newGoal?.start_date);
   const useWealthGoal = Boolean(newGoal && newGoal.wealth_type);
-  const functionName = useWealthGoal ? "save_asset_with_wealth_goal" : expectedUserId
+  const functionName = useGoalDates ? "save_asset_with_goal_dates" : useWealthGoal ? "save_asset_with_wealth_goal" : expectedUserId
     ? "save_document_asset_with_goal" : "save_financial_asset_with_goal";
   const { data, error } = await getSupabaseClient().rpc(functionName, {
-    ...(expectedUserId || useWealthGoal ? { p_expected_user_id: expectedUserId } : {}),
+    ...(expectedUserId || useWealthGoal || useGoalDates ? { p_expected_user_id: expectedUserId } : {}),
     p_asset_type: assetType,
     p_asset_id: assetId,
     p_asset: { ...asset, name },
@@ -207,7 +235,9 @@ export async function saveFinancialAssetWithGoal({
   });
   if (error?.code === "PGRST202") {
     throw new Error(
-      useWealthGoal
+      useGoalDates
+        ? "Goal start dates are not installed in Supabase. Apply the latest migration, then retry."
+        : useWealthGoal
         ? "Goal wealth classification is not installed in Supabase. Apply the latest migration, then retry."
         : expectedUserId
         ? "Document-aware investment saving is not installed in Supabase. Apply the latest migration, then retry."

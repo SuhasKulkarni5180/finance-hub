@@ -1,5 +1,5 @@
 import { dataTable, escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isGoalAchieved } from "../models/goals.js";
+import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isGoalAchieved, validateGoalDates } from "../models/goals.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 
 const demoGoals = [
@@ -206,7 +206,7 @@ export function deleteDemoGoal(goalId) {
 
 function goalDate(value, unknown) {
   if (!value) return unknown ? "Before date tracking" : "Not recorded";
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(value));
+  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value));
 }
 
 function goalSummaryCard(goal, contributions) {
@@ -250,6 +250,7 @@ function goalSummaryCard(goal, contributions) {
       <div class="goal-card-footer"><span aria-hidden="true">${icons.wealth}</span>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</div>
       ${dates}
       <div class="goal-funding-details" id="goal-details-${goalId}" data-goal-details="${goalId}" hidden>
+        ${goal.start_date || goal.target_date ? `<div class="goal-card-forecast">${goal.start_date ? `<span>Start date: <strong>${escapeHtml(goalDate(goal.start_date))}</strong></span>` : ""}${goal.target_date ? `<span>End date: <strong>${escapeHtml(goalDate(goal.target_date))}</strong></span>` : ""}</div>` : ""}
         ${archived ? "" : `<div class="goal-card-forecast"><span>Gap: <strong>${preciseMoney(metrics.remaining)}</strong></span><span>Forecast completion: <strong>${escapeHtml(forecast)}</strong></span></div>`}
         <div class="goal-assets-heading"><h3>Linked assets and contribution breakdown</h3><span>${metrics.linkedAssets.length} assets</span></div>
         ${linkedAssets}${actions}
@@ -365,6 +366,7 @@ export function renderGoals({ demo, data }) {
 export function saveDemoGoal(goalId, values) {
   const existing = goalId ? demoGoals.find((entry) => entry.id === goalId) : null;
   if (goalId && !existing) throw new Error("Goal was not found in this demo session.");
+  validateGoalDates(Object.hasOwn(values, "start_date") ? values.start_date : existing?.start_date, values.target_date);
   const goal = existing || {
     id: `demo-goal-${nextDemoGoalId++}`,
     status: "active",
@@ -374,6 +376,7 @@ export function saveDemoGoal(goalId, values) {
   goal.name = values.name.trim();
   goal.category = values.category || null;
   goal.target_amount = Number(values.target_amount);
+  if (Object.hasOwn(values, "start_date")) goal.start_date = values.start_date || null;
   goal.target_date = values.target_date || null;
   if (values.wealth_type !== undefined) goal.wealth_type = values.wealth_type;
   else if (!existing) goal.wealth_type = "planned";

@@ -36,7 +36,7 @@ import {
 } from "../services/transactions.js";
 import { saveFinancialAssetWithGoal } from "../services/finance.js";
 import { isIncomeCategory } from "../models/finance.js";
-import { isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
+import { isInvestmentLinkedToArchivedGoal, validateGoalDates } from "../models/goals.js";
 import { isIncomeVisible } from "../lib/income-privacy.js";
 import { isCreditBill, markCreditBillForImport } from "../models/credit-bill-split.js";
 import { formatGoalName, normalizeName } from "../lib/name-formatting.js";
@@ -252,6 +252,12 @@ async function prepareInvestmentContributions(rows, data, expectedUserId) {
   const goals = data.goals || [];
   const createdAssets = new Map();
   for (const row of rows) {
+    const details = row.newInvestmentAsset;
+    if (row.investmentContribution && row.investmentCreatingNew && details?.goalId === "create_new") {
+      validateGoalDates(details.goalStartDate, details.goalDate);
+    }
+  }
+  for (const row of rows) {
     if (!row.investmentContribution) continue;
     if (row.direction !== "debit") {
       throw new Error("Only debit transactions can be assigned as investment contributions.");
@@ -281,13 +287,14 @@ async function prepareInvestmentContributions(rows, data, expectedUserId) {
           category: details.goalCategory,
           wealth_type: details.goalWealthType || "planned",
           target_amount: details.goalTarget,
+          start_date: details.goalStartDate || null,
           target_date: details.goalDate || null
         }
         : null;
       if (!goalId && !newGoal) {
         throw new Error("Choose an existing goal or complete the new goal details for this asset.");
       }
-      const goalKey = goalId || `new:${normalizeName(newGoal?.name)}:${newGoal?.category}:${newGoal?.target_amount}:${newGoal?.wealth_type}`;
+      const goalKey = goalId || `new:${normalizeName(newGoal?.name)}:${newGoal?.category}:${newGoal?.target_amount}:${newGoal?.wealth_type}:${newGoal?.start_date}:${newGoal?.target_date}`;
       const assetKey = `${assetType}:${normalizeName(asset.name)}:${goalKey}`;
       choice = createdAssets.get(assetKey) || "";
       if (!choice) {
@@ -954,6 +961,11 @@ export function initializeTransactionRoutes() {
         goalTarget: event.target.value
       };
       updateNewInvestmentGoalSummary(index);
+    } else if (event.target.matches("[data-preview-new-goal-start-date]") && pendingImport) {
+      pendingImport.rows[Number(event.target.dataset.previewNewGoalStartDate)].newInvestmentAsset = {
+        ...pendingImport.rows[Number(event.target.dataset.previewNewGoalStartDate)].newInvestmentAsset,
+        goalStartDate: event.target.value
+      };
     } else if (event.target.matches("[data-preview-new-goal-date]") && pendingImport) {
       pendingImport.rows[Number(event.target.dataset.previewNewGoalDate)].newInvestmentAsset = {
         ...pendingImport.rows[Number(event.target.dataset.previewNewGoalDate)].newInvestmentAsset,

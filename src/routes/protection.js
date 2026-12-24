@@ -59,6 +59,19 @@ function setDialogError(dialog, message) {
   error.hidden = false;
 }
 
+function filterRenewals(panel) {
+  const query = panel.querySelector("[data-renewal-search]").value.trim().toLowerCase();
+  const status = panel.querySelector("[data-renewal-filter]").value;
+  let visible = 0;
+  for (const row of panel.querySelectorAll("[data-renewal-row]")) {
+    row.hidden = !row.dataset.renewalSearchText.includes(query)
+      || (status !== "all" && row.dataset.renewalStatus !== status);
+    if (!row.hidden) visible += 1;
+  }
+  const empty = panel.querySelector("[data-renewal-empty]");
+  if (empty) empty.hidden = visible > 0;
+}
+
 async function savePolicy(event) {
   event.preventDefault();
   if (busy) return;
@@ -96,6 +109,9 @@ async function savePolicy(event) {
 export function initializeProtectionRoutes() {
   for (const eventName of ["change", "input"]) {
     document.addEventListener(eventName, (event) => {
+      if (event.target.matches("[data-renewal-search], [data-renewal-filter]")) {
+        filterRenewals(event.target.closest(".protection-renewals"));
+      }
       const form = event.target.closest("#protection-policy-form");
       if (form) {
         if (eventName === "change" && event.target.name === "insurance_type"

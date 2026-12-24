@@ -1,8 +1,11 @@
-import { dataTable, escapeHtml, metricCard, metricGrid, money, pageHeading, preciseMoney, sectionTitle } from "../components/finance-ui.js";
+import { dataTable, escapeHtml, icons, money, pageHeading, preciseMoney, sectionTitle } from "../components/finance-ui.js";
 import {
   annualPremiumCommitment,
   getPolicyInsuranceType,
   insuranceTypes,
+  isHealthInsuranceType,
+  isLifeInsuranceType,
+  isMotorInsuranceType,
   isTermInsuranceType,
   isIgnoredTransaction,
   isVehicleProtection,
@@ -78,31 +81,104 @@ function policyCoverage(policy) {
   return `<span class="table-secondary">Coverage Type: Not specified</span>${policy.coverage_amount == null ? "No previous coverage amount" : `Previously recorded coverage (unverified): ${preciseMoney(policy.coverage_amount)}`}`;
 }
 
-function renderPolicyRows(policies, demo) {
-  const rows = policies.map((policy) => {
-    const frequency = premiumFrequencies.find(({ value }) => value === policy.premium_frequency);
-    const annual = annualPremiumCommitment(policy.premium_amount, policy.premium_frequency);
-    return `<tr>
-    <td><strong>${escapeHtml(policy.provider)}</strong><span class="table-secondary">Insurance type: ${escapeHtml(policyTypeName(policy))}</span></td>
-    <td>${preciseMoney(policy.premium_amount)}<span class="table-secondary">${frequency ? frequency.label : "Frequency: review required"}</span></td>
-    <td>${annual === null ? "Review frequency" : preciseMoney(annual)}</td>
-    <td>${policyCoverage(policy)}</td>
-    <td>${escapeHtml(policy.policy_number || "—")}</td>
-    <td>${escapeHtml(policy.renewal_date || "—")}</td>
-    <td>${escapeHtml(policy.nominee || "—")}</td>
-    <td><div class="table-actions"><button class="link-button" type="button" data-action="edit-protection-policy" data-policy-id="${escapeHtml(policy.id)}">Edit</button><button class="link-button danger-link" type="button" data-action="delete-protection-policy" data-policy-id="${escapeHtml(policy.id)}">Delete</button></div></td>
-  </tr>`;
-  });
-  return dataTable(["POLICY / TYPE", "PREMIUM AMOUNT / FREQUENCY", "ANNUAL PREMIUM COMMITMENT", "COVERAGE", "POLICY NO.", "RENEWAL", "NOMINEE", "MANAGE"], rows, "Add your first insurance policy to see protection coverage here.");
+function policyIcon(policy) {
+  const type = getPolicyInsuranceType(policy);
+  if (isMotorInsuranceType(type)) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 11 1.5-4h11L19 11M4 11h16v6H4zM6 17v2m12-2v2M7 14h2m6 0h2"/></svg>';
+  }
+  return isHealthInsuranceType(type) ? icons.protection : icons.retirement;
 }
 
-function renderRenewals(summary) {
-  const rows = (policies) => policies.map((policy) => (
-    `<tr><td>${escapeHtml(policy.provider)}</td><td>${escapeHtml(policyTypeName(policy))}</td><td>${escapeHtml(policy.renewal_date)}</td></tr>`
-  ));
-  return `<section class="card">${sectionTitle("Upcoming renewals", '<span class="sample-label">Today through the next 30 days</span>')}
-    ${dataTable(["POLICY", "TYPE", "RENEWAL DATE"], rows(summary.upcomingRenewals), "No renewals in the next 30 days.")}
-    ${summary.overdueRenewals.length ? `<h3>Overdue renewals</h3>${dataTable(["POLICY", "TYPE", "RENEWAL DATE"], rows(summary.overdueRenewals), "")}` : ""}
+function renewalInfo(policy, now = new Date()) {
+  const value = policy.renewal_date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return null;
+  const date = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((date.getTime() - today) / 86400000);
+  const status = days < 0 ? "overdue" : days <= 30 ? "soon" : "scheduled";
+  const label = status === "overdue" ? "Overdue" : status === "soon" ? "Due soon" : "Scheduled";
+  return { status, label, date: new Intl.DateTimeFormat("en-IN", {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC"
+  }).format(date) };
+}
+
+function renderPolicyCards(policies, now) {
+  if (!policies.length) return '<div class="card empty-state"><p>Add your first insurance policy to see protection coverage here.</p></div>';
+  return `<div class="protection-policy-grid">${policies.map((policy) => {
+    const frequency = premiumFrequencies.find(({ value }) => value === policy.premium_frequency);
+    const annual = annualPremiumCommitment(policy.premium_amount, policy.premium_frequency);
+    const renewal = renewalInfo(policy, now);
+    return `<article class="card protection-policy-card">
+      <div class="protection-policy-header"><span class="protection-policy-icon" aria-hidden="true">${policyIcon(policy)}</span>
+        <div class="protection-policy-title"><h3>${escapeHtml(policy.provider)}</h3><span>${escapeHtml(policyTypeName(policy))}</span></div>
+        ${renewal ? `<span class="protection-renewal-badge protection-renewal-badge--${renewal.status}">${renewal.label}</span>` : ""}
+      </div>
+      <div class="protection-policy-coverage">${policyCoverage(policy)}</div>
+      <dl class="protection-policy-facts">
+        <div><dt>Premium</dt><dd>${preciseMoney(policy.premium_amount)} · ${frequency ? frequency.label : "Review frequency"}</dd></div>
+        <div><dt>Renewal date</dt><dd>${renewal ? renewal.date : "—"}</dd></div>
+      </dl>
+      <details class="protection-policy-details"><summary>View details <span aria-hidden="true">→</span></summary>
+        <dl class="protection-policy-facts">
+          <div><dt>Insurance type</dt><dd>${escapeHtml(policyTypeName(policy))}</dd></div>
+          <div><dt>Annual premium</dt><dd>${annual === null ? "Review frequency" : preciseMoney(annual)}</dd></div>
+          <div><dt>Policy no.</dt><dd>${escapeHtml(policy.policy_number || "—")}</dd></div>
+          <div><dt>Nominee</dt><dd>${escapeHtml(policy.nominee || "—")}</dd></div>
+        </dl>
+        <div class="protection-policy-actions"><button class="secondary-button" type="button" data-action="edit-protection-policy" data-policy-id="${escapeHtml(policy.id)}">Edit</button><button class="danger-button" type="button" data-action="delete-protection-policy" data-policy-id="${escapeHtml(policy.id)}">Delete</button></div>
+      </details>
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function renderRenewals(policies, now) {
+  const dated = policies.map((policy) => ({ policy, renewal: renewalInfo(policy, now) }))
+    .filter(({ renewal }) => renewal).sort((a, b) => a.policy.renewal_date.localeCompare(b.policy.renewal_date));
+  const rows = dated.map(({ policy, renewal }) => {
+    const frequency = premiumFrequencies.find(({ value }) => value === policy.premium_frequency);
+    const search = `${policy.provider} ${policyTypeName(policy)} ${policy.policy_number || ""}`.toLowerCase();
+    return `<li class="protection-renewal-row" data-renewal-row data-renewal-status="${renewal.status}" data-renewal-search-text="${escapeHtml(search)}">
+      <span class="protection-policy-icon" aria-hidden="true">${policyIcon(policy)}</span>
+      <div><strong>${escapeHtml(policy.provider)}</strong><small>${escapeHtml(policyTypeName(policy))}${policy.policy_number ? ` · ${escapeHtml(policy.policy_number)}` : ""}</small></div>
+      <div><strong>${renewal.date}</strong><small>${preciseMoney(policy.premium_amount)}${frequency ? ` · ${frequency.label}` : " · Review frequency"}</small></div>
+      <span class="protection-renewal-badge protection-renewal-badge--${renewal.status}">${renewal.label}</span>
+    </li>`;
+  }).join("");
+  return `<section class="card protection-renewals">${sectionTitle("Upcoming renewals")}
+    <p class="subheading">Scheduled dates and overdue renewals, based on your records.</p>
+    <div class="protection-renewal-filters"><label><span class="sr-only">Search renewals</span><input type="search" data-renewal-search placeholder="Search by policy name or type"></label>
+      <label><span class="sr-only">Filter renewals</span><select data-renewal-filter><option value="all">All renewals</option><option value="soon">Due in 30 days</option><option value="overdue">Overdue</option><option value="scheduled">Later</option></select></label></div>
+    ${rows ? `<ul class="protection-renewal-list">${rows}</ul><p class="protection-renewal-empty" data-renewal-empty hidden>No matching renewals.</p>` : '<p class="protection-renewal-empty">No renewal dates recorded.</p>'}
+  </section>`;
+}
+
+function renderCoverageOverview(policies, summary) {
+  const health = policies.filter((policy) => isHealthInsuranceType(getPolicyInsuranceType(policy)));
+  const life = policies.filter((policy) => isTermInsuranceType(getPolicyInsuranceType(policy)) || isLifeInsuranceType(getPolicyInsuranceType(policy)));
+  const vehicle = policies.filter((policy) => isVehicleProtection(policy.category));
+  const coverageRow = (label, items, total) => {
+    if (!items.length) return "";
+    const missing = items.filter((policy) => policy.coverage_amount == null).length;
+    const value = missing === items.length ? "Review required" : preciseMoney(total);
+    return `<div class="protection-overview-row"><span>${label}<small>${missing ? "Known coverage only" : "Recorded coverage"}</small></span><strong>${value}</strong></div>`;
+  };
+  const premium = summary.unknownPremiumCount && !summary.knownPremiumCount ? "—" : preciseMoney(summary.totalAnnualPremium);
+  const premiumNote = summary.unknownPremiumCount
+    ? `Known premiums only · ${summary.unknownPremiumCount} ${summary.unknownPremiumCount === 1 ? "policy needs" : "policies need"} review`
+    : "Annualized premiums; one-time amounts counted once";
+  return `<section class="card protection-coverage-overview">${sectionTitle("Coverage overview")}
+    ${coverageRow("Health", health, summary.totalHealthCoverage)}
+    ${coverageRow("Life", life, summary.totalLifeCoverage)}
+    ${vehicle.length ? `<div class="protection-overview-row"><span>Vehicle<small>Coverage varies by policy</small></span><strong>${vehicle.length} ${vehicle.length === 1 ? "policy" : "policies"}</strong></div>` : ""}
+    ${!policies.length ? '<p class="subheading">Add a policy to see your coverage.</p>' : ""}
+    <div class="protection-overview-summary">
+      <div><span>Total Policies</span><strong>${summary.policyCount}</strong></div>
+      <div><span>Total Annual Premium Commitment</span><strong>${premium}</strong></div>
+      <small>${premiumNote}</small>
+      <div><span>Due in 30 days</span><strong>${summary.upcomingRenewals.length}</strong></div>
+      <div><span>Overdue renewals</span><strong>${summary.overdueRenewals.length}</strong></div>
+    </div>
   </section>`;
 }
 
@@ -118,25 +194,17 @@ function renderPremiumTransactions(transactions = []) {
 export function renderProtection({ demo, data }) {
   const policies = demo ? demoPolicies : data.protectionPolicies || [];
   policyCache = new Map(policies.map((policy) => [policy.id, policy]));
-  const summary = summarizeProtectionPolicies(policies);
+  const now = new Date();
+  const summary = summarizeProtectionPolicies(policies, now);
   return `${pageHeading({
     eyebrow: "Protection",
     title: "Protection",
-    description: "Keep insurance policies separate from expenses and investments.",
+    description: "Keep track of your policies and renewal dates.",
     action: '<button class="primary-button" data-action="add-protection-policy">＋ Add policy</button>'
-  })}<div class="view-page">
-    ${metricGrid([
-      metricCard("Total Policies", summary.policyCount, "All recorded policy types"),
-      metricCard("Total Annual Premium Commitment",
-        summary.unknownPremiumCount && !summary.knownPremiumCount ? "—" : preciseMoney(summary.totalAnnualPremium),
-        summary.unknownPremiumCount ? `Known premiums only · ${summary.unknownPremiumCount} ${summary.unknownPremiumCount === 1 ? "policy needs" : "policies need"} review` : "Annualized premiums; one-time amounts counted once"),
-      metricCard("Total Health Coverage", preciseMoney(summary.totalHealthCoverage), "Health and corporate health"),
-      metricCard("Total Life Coverage", preciseMoney(summary.totalLifeCoverage), "Term and life insurance sum assured"),
-      metricCard("Upcoming Renewals", summary.upcomingRenewals.length, `Next 30 days · ${summary.overdueRenewals.length} overdue`)
-    ])}
+  })}<div class="view-page protection-page">
     ${summary.unknownVehicleCoverageCount ? `<section class="card"><p class="subheading">${summary.unknownVehicleCoverageCount} ${summary.unknownVehicleCoverageCount === 1 ? "vehicle policy has" : "vehicle policies have"} an unspecified coverage type. Previously recorded coverage amounts are retained but are not treated as verified IDV.</p></section>` : ""}
-    <section class="card">${sectionTitle("Your protection policies")}<p class="subheading">Insurance type affects scoring and leaves existing coverage details unchanged.</p>${renderPolicyRows(policies, demo)}</section>
-    ${renderRenewals(summary)}
+    <section class="protection-policies">${sectionTitle("Your protection policies")}<p class="subheading">Insurance type affects scoring and leaves existing coverage details unchanged.</p>${renderPolicyCards(policies, now)}</section>
+    <div class="protection-lower-grid">${renderRenewals(policies, now)}${renderCoverageOverview(policies, summary)}</div>
     ${demo ? "" : renderPremiumTransactions(data.transactions || [])}
     <dialog class="finance-dialog" id="protection-policy-dialog"></dialog></div>`;
 }

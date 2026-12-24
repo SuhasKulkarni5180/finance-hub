@@ -16,13 +16,14 @@ function openQuickAdd() {
   if (!demo && !available) return showToast("Quick Add requires the latest database migration.");
   const dialog = document.querySelector("#quick-add-dialog");
   if (!dialog) return;
+  const mobile = window.matchMedia("(max-width: 760px)").matches;
   const goalOptions = goals.filter((goal) => goal.status === "active")
     .map((goal) => `<option value="${escapeHtml(goal.id)}"${isGoalAchieved(goal) ? ' class="goal-muted-label"' : ""}>${escapeHtml(goal.name)}${isGoalAchieved(goal) ? " · Achieved" : ""}</option>`).join("");
   dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
-    <div class="finance-dialog-header"><h2>Quick Add Transaction</h2></div>
+    <div class="finance-dialog-header"><h2${mobile ? ' tabindex="-1" autofocus' : ""}>Quick Add Transaction</h2></div>
     <p class="statement-upload-note">${demo ? "Sample data only. View entries on Activity; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
     <div class="finance-form-grid">
-      <label class="form-field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required autofocus></label>
+      <label class="form-field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required${mobile ? "" : " autofocus"}></label>
       <label class="form-field"><span>Transaction date</span><input name="transaction_date" type="date" value="${localDate()}" required></label>
     </div>
     <button class="secondary-button" type="button" data-quick-next>Next</button>
@@ -41,7 +42,7 @@ function openQuickAdd() {
     <div class="finance-dialog-actions"><button class="primary-button" type="submit" disabled>Save Transaction</button><button class="secondary-button" type="button" data-quick-cancel>Cancel Entry</button></div>
   </form>`;
   dialog.showModal();
-  dialog.querySelector('[name="amount"]').focus();
+  if (!mobile) dialog.querySelector('[name="amount"]').focus();
 }
 
 function updateFields(form, resetCategory = false) {

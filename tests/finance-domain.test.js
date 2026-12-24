@@ -5,6 +5,7 @@ import {
   annualPremiumCommitment,
   buildProtectionPolicyRecord,
   buildMonthlyCashflow,
+  calculateMonthlySalaryBalance,
   calculateSalaryReserve,
   calculateNetWorth,
   expenseCategories,
@@ -82,6 +83,56 @@ test("overview orders summary cards before health, wealth, goals, and review", (
     assert.ok(positions.every((position) => position >= 0));
     assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]));
   }
+});
+
+test("overview pending amount uses the current month's salary and all recorded outflows once", () => {
+  lockIncome();
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const previousMonth = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, "0")}`;
+  const quickSalary = { id: "quick-salary", source: "quick", direction: "credit", transaction_type: "income",
+    quick_category: "salary", amount: 1000.75, transaction_date: `${previousMonth}-25`, budget_month: `${month}-01`,
+    statement_transaction_id: "bank-salary" };
+  const [bankSalary] = applyLinkedSalaryBudget([{
+    id: "bank-salary", direction: "credit", transaction_classification: "income", income_category: "salary",
+    amount: 1000.75, transaction_date: `${previousMonth}-25`
+  }], [quickSalary]);
+  const row = (id, amount, fields = {}) => ({ id, amount, direction: "debit", transaction_date: `${month}-01`, ...fields });
+  const transactions = [
+    quickSalary, bankSalary,
+    row("extra-salary", 200, { source: "quick", direction: "credit", quick_category: "salary", transaction_type: "income" }),
+    row("bonus", 999, { direction: "credit", income_category: "bonus" }),
+    row("expense", 100.25, { category: "groceries" }),
+    row("matched-expense", 100.25, { source: "quick", statement_transaction_id: "expense", category: "groceries" }),
+    row("investment", 200, { investment_account_id: "deposit" }),
+    row("loan", 50, { liability_id: "loan" }),
+    row("insurance", 20, { protection_category: "health_insurance" }),
+    row("bill", 90, { category: "ignore" }),
+    row("bill-part", 25, { category: "fuel", split_parent_id: "bill" }),
+    row("ignored", 999, { category: "ignore" }),
+    row("previous", 999, { category: "fuel", transaction_date: `${previousMonth}-01` })
+  ];
+  assert.deepEqual(calculateMonthlySalaryBalance(transactions, month), { salary: 1200.75, outflows: 395.25, pending: 805.5 });
+  const html = renderDashboard({ demo: false, data: { transactions } });
+  assert.match(html, /metric-box-label">Pending Amount<\/div>\s*<div class="metric-box-value ">₹805\.50<\/div>/);
+  assert.match(html, /metric-box-label">Monthly Outflows<\/div>\s*<div class="metric-box-value">₹395\.25<\/div>/);
+  assert.doesNotMatch(html, /Toggle pending amount visibility|health-score-privacy/);
+  assert.match(renderDashboard({ demo: true }), /metric-box-label">Pending Amount<\/div>\s*<div class="metric-box-value">₹1,42,000<\/div>/);
+});
+
+test("overview pending amount handles overspending and missing salary or transaction data", () => {
+  const now = new Date();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  const expense = { direction: "debit", amount: 175, category: "fuel", transaction_date: date };
+  const salary = { direction: "credit", amount: 100, income_category: "salary", transaction_date: date };
+  let html = renderDashboard({ demo: false, data: { transactions: [expense, salary] } });
+  assert.match(html, /metric-box-value negative-text">−₹75<\/div>/);
+  html = renderDashboard({ demo: false, data: { transactions: [expense] } });
+  assert.match(html, /No salary recorded this month/);
+  html = renderDashboard({ demo: false, data: { transactions: [expense, salary], quickTransactionsAvailable: false } });
+  assert.match(html, /Transaction data unavailable/);
+  assert.doesNotMatch(html, /metric-box-value negative-text">−₹75/);
 });
 
 test("overview breakdown reconciles shared goal allocations and includes emergency assets once", () => {
@@ -757,7 +808,7 @@ test("insurance type choices preserve existing policy data and use the selected 
   assert.equal(summary.totalHealthCoverage, 250000);
   const html = renderProtection({ demo: false, data: { protectionPolicies: [policy] } });
   assert.doesNotMatch(html, /data-policy-insurance-type/);
-  assert.match(html, /Insurance type: Corporate Term Insurance/);
+  assert.match(html, /<dt>Insurance type<\/dt><dd>Corporate Term Insurance<\/dd>/);
   const dialog = renderProtectionPolicyDialog(policy);
   assert.match(dialog, /name="insurance_type"/);
   assert.match(dialog, /value="corporate_term_insurance" selected/);
@@ -816,6 +867,37 @@ test("renewals include today through day 30 and show overdue separately", () => 
   const summary = summarizeProtectionPolicies(policies, new Date(2026, 11, 12, 12));
   assert.deepEqual(summary.upcomingRenewals.map(({ renewal_date }) => renewal_date), ["2026-12-12", "2027-01-11"]);
   assert.deepEqual(summary.overdueRenewals.map(({ renewal_date }) => renewal_date), ["2026-12-11"]);
+});
+
+test("protection cards and renewal list use saved policies and distinguish renewal dates", () => {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const date = (days) => new Date(today + days * 86400000).toISOString().slice(0, 10);
+  const data = { protectionPolicies: [
+    { id: "health", provider: "Health <sample>", category: "health_insurance", coverage_amount: 100000,
+      premium_amount: 500, premium_frequency: "monthly", renewal_date: date(15), policy_number: "TEST-123" },
+    { id: "old", provider: "Old vehicle", category: "car_insurance", coverage_amount: 200000,
+      premium_amount: 1000, renewal_date: date(-1) },
+    { id: "life", provider: "Life policy", category: "life_insurance", coverage_amount: 300000,
+      premium_amount: 900, premium_frequency: "yearly", renewal_date: date(60) },
+    { id: "undated", provider: "Undated", category: "health_insurance", coverage_amount: null, premium_amount: 0 }
+  ] };
+  const html = renderProtection({ demo: false, data });
+  assert.equal((html.match(/class="card protection-policy-card"/g) || []).length, 4);
+  assert.equal((html.match(/data-renewal-row /g) || []).length, 3);
+  assert.match(html, /Health &lt;sample&gt;/);
+  assert.doesNotMatch(html, /Health <sample>/);
+  assert.match(html, /data-renewal-status="soon"/);
+  assert.match(html, /data-renewal-status="overdue"/);
+  assert.match(html, /data-renewal-status="scheduled"/);
+  assert.match(html, /Known coverage only/);
+  assert.match(html, /Previously recorded coverage \(unverified\): ₹2,00,000/);
+  assert.match(html, /data-action="edit-protection-policy" data-policy-id="health"/);
+  assert.match(html, /data-action="delete-protection-policy" data-policy-id="health"/);
+  assert.doesNotMatch(html, /protection-renewal-badge[^>]*>Active/);
+  const empty = renderProtection({ demo: false, data: { protectionPolicies: [] } });
+  assert.match(empty, /Add your first insurance policy/);
+  assert.match(empty, /No renewal dates recorded/);
 });
 
 test("vehicle protection shows statutory liability or IDV and legacy policies need review", () => {

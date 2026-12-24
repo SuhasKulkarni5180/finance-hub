@@ -85,6 +85,12 @@ test("overview orders summary cards before health, wealth, goals, and review", (
   }
 });
 
+test("private overview does not display sample review transactions", () => {
+  const html = renderDashboard({ demo: false, data: {} });
+  assert.doesNotMatch(html, /₹2,500 · 15 Dec 2026|₹1,200 · 12 Dec 2026/);
+  assert.match(html, /data-page="expenses">Open Activity/);
+});
+
 test("overview pending amount uses the current month's salary and all recorded outflows once", () => {
   lockIncome();
   const now = new Date();
@@ -215,18 +221,63 @@ test("overview allocation handles empty, overallocated, and sub-paise shares", (
 
 test("wealth overview uses existing net worth and shared allocation calculations", () => {
   const data = {
-    accounts: [{ id: "bank", balance_type: "asset", account_type: "savings_account", balance: 1000 }],
-    holdings: [{ id: "fund", quantity: 2, current_price: 100 }],
-    retirementAccounts: [{ id: "epf", balance: 300 }],
-    liabilities: [{ outstanding_principal: 100 }],
+    accounts: [
+      { id: "bank", name: "<Savings>", balance_type: "asset", account_type: "savings_account", balance: "1000" },
+      { name: "Brokerage balance", balance_type: "asset", account_type: "brokerage", balance: "900" },
+      { name: "Legacy EPF", balance_type: "asset", account_type: "epf", balance: "800" }
+    ],
+    holdings: [{ id: "fund", name: "Real fund", quantity: "2", current_price: null, average_price: "100" }],
+    retirementAccounts: [{ id: "epf", name: "Real pension", balance: "300" }],
+    liabilities: [{ name: "Real loan", outstanding_principal: "100" }],
     goals: [{ wealth_type: "planned", linked_assets: [{ financial_account_id: "bank", allocation_percent: 50 }] }]
   };
   const html = renderWealth({ demo: false, data });
-  assert.match(html, /Total assets<\/span><strong>₹1,500<\/strong>/);
-  assert.match(html, /Net worth<\/span><strong>₹1,400<\/strong>/);
+  assert.match(html, /Total Assets<\/span><span class="wealth-breakdown-value">₹1,500<\/span>/);
+  assert.match(html, /Net Worth<\/span><span class="wealth-breakdown-value wealth-net-worth">₹1,400<\/span>/);
+  for (const [label, amount] of [["Bank Accounts", "1,000"], ["Investments", "200"], ["Retirement", "300"], ["Liabilities", "100"]]) {
+    assert.match(html, new RegExp(`${label}<\\/h4>[\\s\\S]*?wealth-card-amount">₹${amount}<\\/div>`));
+  }
+  for (const name of ["&lt;Savings&gt;", "Real fund", "Real pension", "Real loan"]) assert.ok(html.includes(name));
+  assert.doesNotMatch(html, /<Savings>|Brokerage balance|Legacy EPF|Illustrative data|Axis Mutual Fund|Shared goal|Archived goal|% of total wealth/);
   assert.match(html, /Planned Wealth: <strong>₹500/);
   assert.match(html, /Uncommitted Wealth: <strong>₹1,000/);
   for (const page of ["investments", "retirement", "liabilities"]) assert.match(html, new RegExp(`data-page="${page}"`));
+});
+
+test("wealth overview shows an empty state without example records", () => {
+  const html = renderWealth({ demo: false, data: {} });
+  assert.match(html, /No assets or liabilities recorded yet/);
+  assert.doesNotMatch(html, /Illustrative data|State Bank of India|Axis Mutual Fund|Home Loan|Shared goal|Archived goal|% of total wealth/);
+});
+
+test("wealth ring represents net worth as a share of assets only when meaningful", () => {
+  const account = { balance_type: "asset", account_type: "savings_account", balance: 1000 };
+  const positive = renderWealth({ demo: false, data: { accounts: [account], liabilities: [{ outstanding_principal: 250 }] } });
+  assert.match(positive, /stroke-dasharray="75 100"/);
+  assert.match(positive, /75% of assets/);
+  const zero = renderWealth({ demo: false, data: { accounts: [account], liabilities: [{ outstanding_principal: 1000 }] } });
+  assert.match(zero, /0% of assets/);
+  assert.doesNotMatch(zero, /wealth-circle-progress/);
+  for (const data of [{}, { accounts: [account], liabilities: [{ outstanding_principal: 1500 }] }]) {
+    const html = renderWealth({ demo: false, data });
+    assert.doesNotMatch(html, /wealth-circle-progress|% of assets/);
+    assert.match(html, /wealth-circle-label">Net worth/);
+  }
+});
+
+test("wealth bank card splits real bank balances without counting deposits", () => {
+  const accounts = [
+    { name: "HDFC Bank - 1234", account_type: "savings_account", balance_type: "asset", balance: "1000.25" },
+    { name: "ICICI Bank - 5678", account_type: "current_account", balance_type: "asset", balance: "200.50" },
+    { name: "Fixed deposit", account_type: "fd", balance_type: "asset", balance: "500" }
+  ];
+  const html = renderWealth({ demo: false, data: { accounts } });
+  const bankCard = html.split('<h4 class="wealth-card-title">Bank Accounts</h4>')[1].split('</div>\n      </div>')[0];
+  assert.match(bankCard, /wealth-card-amount">₹1,200\.75/);
+  assert.match(bankCard, /HDFC Bank - 1234<\/span><strong>₹1,000\.25/);
+  assert.match(bankCard, /ICICI Bank - 5678<\/span><strong>₹200\.50/);
+  assert.doesNotMatch(bankCard, /Fixed deposit/);
+  assert.match(html, /Investments<\/h4>[\s\S]*?wealth-card-amount">₹500/);
 });
 
 test("monthly expense cards break down recorded loan, investment and protection payments without double counting", () => {

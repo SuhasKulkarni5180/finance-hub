@@ -55,7 +55,8 @@ export function getWorkspaceData() {
 }
 
 export function getQuickAddContext() {
-  return { demo: demoMode, goals: demoMode ? listDemoGoals() : workspaceData?.goals || [], available: Boolean(workspaceData?.quickTransactionsAvailable) };
+  return { demo: demoMode, goals: demoMode ? listDemoGoals() : workspaceData?.goals || [],
+    accounts: demoMode ? [] : workspaceData?.accounts || [], available: Boolean(workspaceData?.quickTransactionsAvailable) };
 }
 
 function navigation() {

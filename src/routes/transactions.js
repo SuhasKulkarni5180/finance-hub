@@ -1168,11 +1168,11 @@ export function initializeTransactionRoutes() {
     const deleteTransactionButton = event.target.closest('[data-transaction-delete]');
     if (deleteTransactionButton) {
       const transactionId = deleteTransactionButton.dataset.transactionDelete;
-      if (!window.confirm("Delete this transaction? This cannot be undone.")) return;
+      if (!window.confirm("Delete this transaction? A linked salary will be deducted from its bank balance. Deletion is blocked if that balance is too low. This cannot be undone.")) return;
       deleteTransactionButton.disabled = true;
       deleteQuickTransaction(transactionId, getAuthenticatedUserId())
         .then(() => {
-          document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
           showToast("Transaction deleted.");
         })
         .catch((error) => {

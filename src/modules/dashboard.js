@@ -1,5 +1,5 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies } from "../models/finance.js";
+import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
@@ -95,12 +95,10 @@ function renderDemoDashboard() {
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-top-row">
-            <div class="metric-box-icon-wrapper">${icons.target}</div>
-            <button class="metric-toggle-btn" type="button" data-action="health-score-privacy" aria-label="Toggle pending amount visibility">${icons.eye}</button>
-          </div>
+          <div class="metric-box-icon-wrapper">${icons.target}</div>
           <div class="metric-box-label">Pending Amount</div>
-          <div class="metric-box-value">₹ ••••••</div>
+          <div class="metric-box-value">₹1,42,000</div>
+          <div class="metric-caption">Salary less recorded outflows</div>
         </div>
       </div>
     
@@ -253,6 +251,7 @@ function renderPrivateDashboard(data) {
     holdings = [],
     retirementAccounts = [],
     cashflow = [],
+    transactions = [],
     liabilities = [],
     protectionPolicies = [],
     goalAssetValues = []
@@ -285,6 +284,11 @@ function renderPrivateDashboard(data) {
   const emergencyFund = calculateOverviewAllocationDetails({ goalAssetValues: nonRetirementGoalAssets, goals }).emergency;
   const wealthAllocation = calculateOverviewAllocationDetails({ goalAssetValues, goals });
   const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const monthlySalary = calculateMonthlySalaryBalance(transactions, currentMonth);
+  const monthlyDataAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false;
+  const salaryDataAvailable = monthlyDataAvailable && data.incomeCategoriesAvailable !== false;
+  const pending = salaryDataAvailable ? monthlySalary.pending : null;
   const currentCashflow = cashflow.find((period) => {
     const periodDate = new Date(`${period.period_start}T00:00:00`);
     return periodDate.getFullYear() === now.getFullYear() && periodDate.getMonth() === now.getMonth();
@@ -321,7 +325,7 @@ function renderPrivateDashboard(data) {
     eyebrow: "Private workspace",
     title: "Your financial overview",
     description: "Key balances, goals, and this month's cash flow.",
-    action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
+    action: `<button class="month-selector">${icons.calendar}<span>${new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" }).format(now)}</span></button>`
   })}
     
       <h2 class="overview-section-label">Financial position</h2>
@@ -373,16 +377,14 @@ function renderPrivateDashboard(data) {
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.trend}</div>
           <div class="metric-box-label">Monthly Outflows</div>
-          <div class="metric-box-value">${currentCashflow ? money(currentCashflow.expenses) : "—"}</div>
+          <div class="metric-box-value">${monthlyDataAvailable ? preciseMoney(monthlySalary.outflows) : "—"}</div>
         </div>
         
         <div class="metric-box">
-          <div class="metric-box-top-row">
-            <div class="metric-box-icon-wrapper">${icons.target}</div>
-            <button class="metric-toggle-btn" type="button" data-action="health-score-privacy" aria-label="Toggle pending amount visibility">${icons.eye}</button>
-          </div>
+          <div class="metric-box-icon-wrapper">${icons.target}</div>
           <div class="metric-box-label">Pending Amount</div>
-          <div class="metric-box-value">₹ ••••••</div>
+          <div class="metric-box-value ${pending !== null && pending < 0 ? "negative-text" : ""}">${pending === null ? "—" : pending < 0 ? `−${preciseMoney(-pending)}` : preciseMoney(pending)}</div>
+          <div class="metric-caption">${!salaryDataAvailable ? "Transaction data unavailable" : pending === null ? "No salary recorded this month" : "Salary less recorded outflows"}</div>
         </div>
       </div>
     

@@ -1144,6 +1144,12 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   .statement-upload-card { grid-template-columns: 1fr; gap: 16px; }
   .finance-form-grid { grid-template-columns: 1fr; }
   .finance-dialog-form { padding: 17px; }
+  #quick-add-form input, #quick-add-form select { font-size: 16px; }
+  #quick-add-form .form-field > span { font-size: 14px; }
+  #quick-add-form .statement-upload-note, #quick-add-form .statement-upload-error { font-size: 13px; }
+  #quick-add-form button { font-size: 14px; }
+  #quick-add-form .finance-dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  #quick-add-form .finance-dialog-actions button { flex: 1 1 auto; }
   
   .dashboard-metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3764,6 +3770,60 @@ textarea {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
+}
+
+.protection-policies > .subheading { margin-bottom: 14px; }
+.protection-policy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.protection-policy-card { display: grid; gap: 16px; padding: 18px; box-shadow: none; }
+.protection-policy-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.protection-policy-icon { display: inline-flex; flex: 0 0 42px; width: 42px; height: 42px; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.protection-policy-icon svg { width: 23px; height: 23px; }
+.protection-policy-title { flex: 1; min-width: 0; }
+.protection-policy-title h3 { margin: 0 0 3px; font-size: 15px; overflow-wrap: anywhere; }
+.protection-policy-title > span { color: var(--muted); font-size: 11px; }
+.protection-renewal-badge { flex: 0 0 auto; padding: 4px 8px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.protection-renewal-badge--soon { background: var(--amber-soft); color: var(--amber-dark); }
+.protection-renewal-badge--overdue { background: var(--red-soft); color: var(--red); }
+.protection-policy-coverage { padding: 12px; border-radius: 8px; background: var(--surface-soft); font-size: 15px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.protection-policy-coverage .table-secondary { display: block; margin-bottom: 3px; font-size: 11px; }
+.protection-policy-facts { display: grid; gap: 10px; margin: 0; font-size: 12px; }
+.protection-policy-facts > div { display: flex; justify-content: space-between; gap: 12px; }
+.protection-policy-facts dt { flex: 0 0 auto; color: var(--muted); }
+.protection-policy-facts dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; }
+.protection-policy-details { border-top: 1px solid var(--line); padding-top: 12px; }
+.protection-policy-details summary { color: var(--accent); cursor: pointer; font-size: 12px; font-weight: 600; text-align: right; list-style: none; }
+.protection-policy-details summary::-webkit-details-marker { display: none; }
+.protection-policy-details[open] .protection-policy-facts { margin-top: 14px; }
+.protection-policy-actions { display: flex; gap: 8px; margin-top: 14px; }
+.protection-policy-actions button { flex: 1; }
+.protection-lower-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 14px; align-items: start; }
+.protection-renewals, .protection-coverage-overview { padding: 20px; box-shadow: none; }
+.protection-renewal-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-top: 16px; }
+.protection-renewal-filters label { min-width: 0; }
+.protection-renewal-filters label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.protection-renewal-filters input, .protection-renewal-filters select { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; }
+.protection-renewal-list { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
+.protection-renewal-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) minmax(100px, auto) auto; gap: 10px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.protection-renewal-row[hidden], .protection-renewal-empty[hidden] { display: none; }
+.protection-renewal-row strong, .protection-renewal-row small { display: block; overflow-wrap: anywhere; }
+.protection-renewal-row small { margin-top: 4px; color: var(--muted); font-size: 11px; }
+.protection-renewal-empty { margin: 18px 0 0; color: var(--muted); font-size: 12px; }
+.protection-overview-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.protection-overview-row small { display: block; margin-top: 4px; color: var(--muted); }
+.protection-overview-row strong { text-align: right; }
+.protection-overview-summary { display: grid; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; }
+.protection-overview-summary > div { display: flex; justify-content: space-between; gap: 10px; }
+.protection-overview-summary > small { color: var(--muted); }
+@media (max-width: 1050px) {
+  .protection-policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .protection-policy-grid, .protection-lower-grid { grid-template-columns: 1fr; }
+  .protection-renewal-filters { grid-template-columns: 1fr; }
+  .protection-renewal-row { grid-template-columns: 36px minmax(0, 1fr) auto; }
+  .protection-renewal-row .protection-policy-icon { width: 36px; height: 36px; }
+  .protection-renewal-row > div:nth-of-type(2) { grid-column: 2; }
+  .protection-renewal-row > .protection-renewal-badge { grid-column: 3; grid-row: 1; }
 }
 
 /* ==================== PRINT STYLES ==================== */

@@ -167,22 +167,34 @@ export function transactionCashflowMonth(transaction) {
   return /^\d{4}-\d{2}$/.test(month) ? month : null;
 }
 
-export function calculateSalaryReserve(transactions, month, today) {
+function salaryForMonth(transactions, month, throughDate = null) {
   const linkedSalaries = new Set(transactions.filter((transaction) => transaction.source === "quick"
     && transaction.quick_category === "salary" && transaction.statement_transaction_id)
     .map((transaction) => transaction.statement_transaction_id));
   const salaryEntries = transactions.filter((transaction) => {
     const date = String(transaction.transaction_date || "");
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && (!throughDate || date <= throughDate)
       && transactionCashflowMonth(transaction) === month && !isIgnoredTransaction(transaction);
   });
-  const salary = salaryEntries.reduce((total, transaction) => {
+  return salaryEntries.reduce((total, transaction) => {
     const amount = Number(transaction.amount);
     if (transaction.direction !== "credit" || (transaction.transaction_classification
       && transaction.transaction_classification !== "income") || !Number.isFinite(amount) || amount <= 0) return total;
     return transaction.income_category === "salary" || transaction.quick_category === "salary" || linkedSalaries.has(transaction.id)
       ? total + amount : total;
   }, 0);
+}
+
+export function calculateMonthlySalaryBalance(transactions, month) {
+  const salary = salaryForMonth(transactions, month);
+  const monthlyTransactions = transactions.filter((transaction) => transactionCashflowMonth(transaction) === month);
+  const outflows = summarizeTransactions(monthlyTransactions).cashOutflow;
+  return { salary, outflows, pending: salary ? salary - outflows : null };
+}
+
+export function calculateSalaryReserve(transactions, month, today) {
+  if (!today) return null;
+  const salary = salaryForMonth(transactions, month, today);
   if (!salary) return null;
   const outflows = transactions.filter((transaction) => String(transaction.transaction_date || "").slice(0, 7) === month);
   const spent = summarizeTransactions(outflows).cashOutflow;

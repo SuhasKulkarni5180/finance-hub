@@ -1,5 +1,4 @@
 import { escapeHtml, icons } from "./components/finance-ui.js";
-import { renderAIInsights } from "./modules/ai-insights.js";
 import { renderDashboard } from "./modules/dashboard.js";
 import { listDemoGoals, renderGoals, resetDemoGoals, setGoalFilter, setGoalWealthFilter } from "./modules/goals.js";
 import { renderInvestments } from "./modules/investments.js";
@@ -14,10 +13,11 @@ import { resetDemoQuickTransactions } from "./modules/demo-quick-transactions.js
 import { renderAbout, renderGlobalDisclaimer, renderInstallGuide, renderOnboarding, renderSettings } from "./modules/application-info.js";
 import { installAction, promptForInstall } from "./lib/install.js";
 import { completeOnboarding } from "./services/finance.js";
+import { getIncomePrivacySettings } from "./lib/income-privacy.js";
 
 const pages = [
   { id: "overview", label: "Overview" },
-  { id: "expenses", label: "Activity" },
+  { id: "expenses", label: "Expenses" },
   { id: "wealth", label: "Wealth" },
   { id: "investments", label: "Investments" },
   { id: "goals", label: "Goals" },
@@ -25,7 +25,7 @@ const pages = [
   { id: "epf-passbook", label: "Upload your EPF", menuOnly: true, internal: true },
   { id: "health-guide", label: "Financial Health" },
   { id: "protection", label: "Protection" },
-  { id: "insights", label: "Insights" },
+  { id: "liabilities", label: "Liabilities" },
   { id: "settings", label: "Settings" },
   { id: "about", label: "About", menuOnly: true },
   { id: "install", label: "Install App", menuOnly: true }
@@ -70,7 +70,7 @@ function navigation() {
 function mobileNavigation() {
   const primary = [
     { id: "overview", label: "Home" },
-    { id: "expenses", label: "Activity" },
+    { id: "expenses", label: "Expenses" },
     { id: "goals", label: "Goals" },
     { id: "wealth", label: "Wealth" }
   ];
@@ -99,6 +99,7 @@ function renderShell() {
     ? "Demo user"
     : workspaceData?.profile?.display_name || currentUser?.user_metadata?.display_name || currentUser?.email || "Personal workspace";
   const initials = userName.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join("") || "FH";
+  const privacy = getIncomePrivacySettings();
   document.querySelector("#app").innerHTML = `
     <div class="app-shell">
       <aside class="sidebar">
@@ -110,7 +111,7 @@ function renderShell() {
         <div class="profile-row"><div class="avatar" aria-hidden="true">${escapeHtml(initials)}</div><div class="profile-copy"><strong>${escapeHtml(userName)}</strong><span>${demoMode ? "Sample workspace" : "Private workspace"}</span></div><button class="signout" data-action="signout" data-demo="${demoMode}" title="${demoMode ? "Exit demo" : "Sign out"}" aria-label="${demoMode ? "Exit demo" : "Sign out"}">${icons.out}</button></div>
       </aside>
       <section class="main-area">
-        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" checked disabled> Hide income by default</label><label><input type="checkbox" checked disabled> Require re-authentication to view income</label><small>Income stays visible until you hide it or sign out.</small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="epf-passbook">EPF passbook</button></div></details></div></header>
+        <header class="topbar"><div class="breadcrumb">Finance Hub <span aria-hidden="true"> / </span> <strong>${pages.find((page) => page.id === activePage).label}</strong></div><div class="top-actions"><span class="sample-label">${demoMode ? "Sample data" : "Private workspace"}</span>${demoMode ? "" : `<details class="privacy-settings"><summary>Privacy settings</summary><div class="privacy-settings-panel"><strong>Income privacy</strong><label><input type="checkbox" data-income-setting="hideByDefault" ${privacy.hideByDefault ? "checked" : ""}> Hide income by default</label><label><input type="checkbox" data-income-setting="requireAuthentication" ${privacy.requireAuthentication ? "checked" : ""}> Require re-authentication to view income</label><small>Settings apply to this account in this browser. Income stays visible until you hide it or sign out. Overview's Spending remains visible.</small><small data-income-setting-error role="alert" hidden></small></div></details>`}<details class="app-menu"><summary>Menu</summary><div class="app-menu-panel"><button type="button" data-page="about">About</button><button type="button" data-page="install">Install App</button><button type="button" data-page="health-guide">Financial Health Guide</button></div></details><details class="app-menu add-menu"><summary>+ Add</summary><div class="app-menu-panel"><button type="button" data-quick-add>Quick Add transaction</button><button type="button" data-page="expenses">Bank statement</button><button type="button" data-page="epf-passbook">EPF passbook</button></div></details></div></header>
         ${renderInstallBanner()}
         <main class="content" id="main-content">${demoMode ? renderPage() : renderPrivatePage()}</main>
         ${renderGlobalDisclaimer()}
@@ -156,7 +157,6 @@ function renderPrivatePage() {
     "epf-passbook": renderEpfPassbook,
     liabilities: renderLiabilities,
     goals: renderGoals,
-    insights: renderAIInsights,
     settings: renderSettings,
     about: renderAbout,
     install: renderInstallGuide,
@@ -176,7 +176,6 @@ function renderPage() {
     "epf-passbook": () => renderEpfPassbook({ demo: true }),
     liabilities: () => renderLiabilities({ demo: true }),
     goals: () => renderGoals({ demo: true }),
-    insights: () => renderAIInsights({ demo: true }),
     settings: () => renderSettings({ demo: true }),
     about: renderAbout,
     install: renderInstallGuide,

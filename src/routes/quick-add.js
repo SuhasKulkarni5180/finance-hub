@@ -25,7 +25,7 @@ function openQuickAdd() {
     .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)}</option>`).join("");
   dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
     <div class="finance-dialog-header"><h2${mobile ? ' tabindex="-1" autofocus' : ""}>Quick Add Transaction</h2></div>
-    <p class="statement-upload-note">${demo ? "Sample data only. View entries on Activity; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
+    <p class="statement-upload-note">${demo ? "Sample data only. View entries in Expenses; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
     <div class="finance-form-grid">
       <label class="form-field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required${mobile ? "" : " autofocus"}></label>
       <label class="form-field"><span>Transaction date</span><input name="transaction_date" type="date" value="${localDate()}" required></label>
@@ -213,7 +213,7 @@ export function initializeQuickAddRoutes() {
       form.closest("dialog").close();
       if (demo && getQuickAddContext().demo) {
         document.dispatchEvent(new CustomEvent("financehub:demo-refresh"));
-        showToast("Sample transaction saved. View it on Activity.");
+        showToast("Sample transaction saved. View it in Expenses.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
         const activePage = getActivePage();
         if (activePage === "expenses" && !salary) {

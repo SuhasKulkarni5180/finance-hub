@@ -3,9 +3,12 @@ import { escapeHtml } from "../components/finance-ui.js";
 const values = new Map();
 const listeners = new Set();
 const storageKey = "finance-hub-income-visible-user";
+const settingsKey = "finance-hub-income-privacy:";
+const defaultSettings = { hideByDefault: true, requireAuthentication: true };
 let nextId = 0;
 let visible = false;
 let userId = null;
+let settings = { ...defaultSettings };
 let channel;
 let acceptingSync = false;
 let generation = 0;
@@ -25,8 +28,15 @@ function updateDisplay() {
     element.hidden = visible;
   });
   document.querySelectorAll('[data-action="income-privacy"]').forEach((button) => {
-    button.setAttribute("aria-label", visible ? "Hide sensitive income data" : "Authenticate to view sensitive income data");
-    button.title = visible ? "Hide sensitive income data" : "Authenticate to view sensitive income data";
+    const label = visible ? "Hide sensitive income data" : settings.requireAuthentication
+      ? "Authenticate to view sensitive income data" : "Show sensitive income data";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  });
+  document.querySelectorAll("[data-income-setting]").forEach((input) => {
+    if (Object.hasOwn(defaultSettings, input.dataset.incomeSetting)) {
+      input.checked = settings[input.dataset.incomeSetting];
+    }
   });
   if (!visible) {
     document.querySelectorAll("[data-income-transaction] .transaction-classification-editor").forEach((editor) => {
@@ -59,12 +69,28 @@ function broadcast(type, state) {
   if (channel && userId) channel.postMessage({ type, userId, visible: state });
 }
 
+function loadSettings(id) {
+  if (!id || typeof localStorage === "undefined") return { ...defaultSettings };
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${settingsKey}${id}`) || "null");
+    return {
+      hideByDefault: typeof saved?.hideByDefault === "boolean" ? saved.hideByDefault : true,
+      requireAuthentication: typeof saved?.requireAuthentication === "boolean" ? saved.requireAuthentication : true
+    };
+  } catch (error) {
+    console.error("Could not load income privacy settings:", error);
+    return { ...defaultSettings };
+  }
+}
+
 export function setIncomePrivacyUser(id) {
   const nextUser = id || null;
   if (userId === nextUser) return;
   generation += 1;
   userId = nextUser;
-  visible = Boolean(userId && typeof sessionStorage !== "undefined" && sessionStorage.getItem(storageKey) === userId);
+  settings = loadSettings(userId);
+  visible = Boolean(userId && (!settings.hideByDefault
+    || (typeof sessionStorage !== "undefined" && sessionStorage.getItem(storageKey) === userId)));
   saveVisibility();
   updateDisplay();
   if (!userId || typeof window === "undefined") return;
@@ -84,6 +110,12 @@ export function setIncomePrivacyUser(id) {
         visible = true;
         saveVisibility();
         updateDisplay();
+      } else if (data.type === "settings"
+        && typeof data.settings?.hideByDefault === "boolean"
+        && typeof data.settings?.requireAuthentication === "boolean") {
+        generation += 1;
+        settings = { ...data.settings };
+        updateDisplay();
       }
     });
   }
@@ -95,6 +127,33 @@ export function isIncomeVisible() {
   return visible;
 }
 
+export function getIncomePrivacySettings() {
+  return { ...settings };
+}
+
+export async function setIncomePrivacySetting(name, enabled, verifyPassword, password) {
+  if (!userId || !Object.hasOwn(defaultSettings, name) || typeof enabled !== "boolean") {
+    throw new Error("Cannot change this income privacy setting.");
+  }
+  const requestUser = userId;
+  const requestGeneration = generation;
+  if (!enabled) {
+    if (typeof verifyPassword !== "function") throw new Error("Verify your password to change this setting.");
+    await verifyPassword(password);
+  }
+  if (userId !== requestUser || generation !== requestGeneration) {
+    throw new Error("The session or privacy settings changed. Please try again.");
+  }
+  if (typeof localStorage === "undefined") throw new Error("Browser storage is unavailable.");
+  const next = { ...settings, [name]: enabled };
+  localStorage.setItem(`${settingsKey}${userId}`, JSON.stringify(next));
+  generation += 1;
+  settings = next;
+  if (enabled) lockIncome();
+  else updateDisplay();
+  if (channel) channel.postMessage({ type: "settings", userId, settings: next });
+}
+
 export function lockIncome() {
   generation += 1;
   acceptingSync = false;
@@ -102,6 +161,15 @@ export function lockIncome() {
   saveVisibility();
   updateDisplay();
   broadcast("state", false);
+}
+
+export function revealIncome() {
+  if (!userId || settings.requireAuthentication) throw new Error("Authentication is required to view income.");
+  acceptingSync = false;
+  visible = true;
+  saveVisibility();
+  updateDisplay();
+  broadcast("state", true);
 }
 
 export async function unlockIncome(verifyPassword, password) {
@@ -116,11 +184,12 @@ export async function unlockIncome(verifyPassword, password) {
 }
 
 export function incomePrivacyButton() {
-  const label = isIncomeVisible() ? "Hide sensitive income data" : "Authenticate to view sensitive income data";
+  const label = isIncomeVisible() ? "Hide sensitive income data" : settings.requireAuthentication
+    ? "Authenticate to view sensitive income data" : "Show sensitive income data";
   return `<button class="income-privacy-button" type="button" data-action="income-privacy" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>`;
 }
 
-export function sensitiveIncome(value, placeholder = "---", { respectVisibility = false } = {}) {
+export function sensitiveIncome(value, placeholder = "---", { respectVisibility = true } = {}) {
   const id = String(++nextId);
   const entry = { value: String(value), placeholder };
   values.set(id, entry);

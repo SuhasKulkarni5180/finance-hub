@@ -170,6 +170,18 @@ export async function resetFinancialData(expectedUserId) {
   }
   if (error) throw error;
 }
+
+export async function clearFinancialSection(section, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (!expectedUserId || ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("clear_financial_section", {
+    p_expected_user_id: ownerId, p_section: section
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Clearing a section requires the latest database migration.");
+  }
+  if (error) throw error;
+}
 export const deleteFinancialGoal = (id) => deleteOwned("financial_goals", id);
 export const archiveFinancialGoal = (id) => updateFinancialGoal(id, { status: "archived" });
 export const restoreFinancialGoal = (id) => updateFinancialGoal(id, { status: "active" });

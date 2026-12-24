@@ -40,7 +40,7 @@ import {
   clearRememberedStatementCategories,
   rememberStatementClassification
 } from "../src/lib/statement-category-memory.js";
-import { lockIncome } from "../src/lib/income-privacy.js";
+import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 import { calculateOverviewAllocationDetails, validateGoalDates } from "../src/models/goals.js";
@@ -85,7 +85,7 @@ test("overview orders summary cards before health, wealth, goals, and review", (
     const html = renderDashboard({ demo, data: {} });
     const labels = [
       "Net Worth", "Assets", "Liabilities", "Emergency Fund", "Retirement Fund",
-      "Health Cover", "Life Cover", "Income", "Monthly Outflows", "Pending Amount"
+      "Health Cover", "Life Cover", "Yearly Income", "Monthly Outflows", "Spending"
     ];
     const positions = [
       ...labels.map((label) => html.indexOf(`class="metric-box-label">${label}<`)),
@@ -100,10 +100,21 @@ test("overview orders summary cards before health, wealth, goals, and review", (
 test("private overview does not display sample review transactions", () => {
   const html = renderDashboard({ demo: false, data: {} });
   assert.doesNotMatch(html, /₹2,500 · 15 Dec 2026|₹1,200 · 12 Dec 2026/);
-  assert.match(html, /data-page="expenses">Open Activity/);
+  assert.match(html, /data-page="expenses">Open Expenses/);
 });
 
-test("overview pending amount uses the current month's salary and all recorded outflows once", () => {
+test("expenses heading is consistent in private, demo, and setup views", () => {
+  for (const context of [
+    { demo: true },
+    { demo: false, data: {} },
+    { demo: false, data: { transactionsAvailable: false } },
+    { demo: false, data: { transactionClassificationsAvailable: false } }
+  ]) {
+    assert.match(renderTransactions(context), /<h1>Expenses<\/h1>/);
+  }
+});
+
+test("overview monthly outflows continue to include all recorded outflows once", () => {
   lockIncome();
   const now = new Date();
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -133,24 +144,63 @@ test("overview pending amount uses the current month's salary and all recorded o
   ];
   assert.deepEqual(calculateMonthlySalaryBalance(transactions, month), { salary: 1200.75, outflows: 395.25, pending: 805.5 });
   const html = renderDashboard({ demo: false, data: { transactions } });
-  assert.match(html, /metric-box-label">Pending Amount<\/div>\s*<div class="metric-box-value ">₹805\.50<\/div>/);
   assert.match(html, /metric-box-label">Monthly Outflows<\/div>\s*<div class="metric-box-value">₹395\.25<\/div>/);
-  assert.doesNotMatch(html, /Toggle pending amount visibility|health-score-privacy/);
-  assert.match(renderDashboard({ demo: true }), /metric-box-label">Pending Amount<\/div>\s*<div class="metric-box-value">₹1,42,000<\/div>/);
 });
 
-test("overview pending amount handles overspending and missing salary or transaction data", () => {
-  const now = new Date();
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-  const expense = { direction: "debit", amount: 175, category: "fuel", transaction_date: date };
-  const salary = { direction: "credit", amount: 100, income_category: "salary", transaction_date: date };
-  let html = renderDashboard({ demo: false, data: { transactions: [expense, salary] } });
-  assert.match(html, /metric-box-value negative-text">−₹75<\/div>/);
-  html = renderDashboard({ demo: false, data: { transactions: [expense] } });
-  assert.match(html, /No salary recorded this month/);
-  html = renderDashboard({ demo: false, data: { transactions: [expense, salary], quickTransactionsAvailable: false } });
-  assert.match(html, /Transaction data unavailable/);
-  assert.doesNotMatch(html, /metric-box-value negative-text">−₹75/);
+test("overview yearly income and spending use transaction dates and count matched entries once", async () => {
+  const year = new Date().getFullYear();
+  const row = (id, amount, fields = {}) => ({ id, amount, direction: "debit",
+    transaction_date: `${year}-01-01`, ...fields });
+  const transactions = [
+    row("salary", 1000.10, { direction: "credit", income_category: "salary", budget_month: `${year + 1}-01-01` }),
+    row("matched-salary", 1000.10, { source: "quick", direction: "credit", transaction_type: "income", statement_transaction_id: "salary" }),
+    row("bonus", 200.20, { source: "quick", direction: "credit", transaction_type: "income", transaction_date: `${year}-12-31` }),
+    row("interest", 5, { direction: "credit", income_category: "fd_interest" }),
+    row("expense", 100.25, { category: "groceries" }),
+    row("matched-expense", 100.25, { source: "quick", category: "groceries", statement_transaction_id: "expense" }),
+    row("quick-expense", 30.40, { source: "quick", transaction_type: "expense", category: "fuel" }),
+    row("loan", 50.15, { liability_id: "loan" }),
+    row("bill", 90, { category: "ignore" }),
+    row("bill-expense", 25.05, { category: "fuel", split_parent_id: "bill" }),
+    row("bill-emi", 15.10, { liability_id: "loan", split_parent_id: "bill" }),
+    row("investment", 300, { investment_account_id: "deposit" }),
+    row("insurance", 400, { protection_category: "health_insurance" }),
+    row("ignored-income", 500, { direction: "credit", category: "ignore" }),
+    row("last-year", 600, { direction: "credit", transaction_date: `${year - 1}-12-31`, budget_month: `${year}-01-01` }),
+    row("next-year", 700, { category: "fuel", transaction_date: `${year + 1}-01-01` })
+  ];
+  lockIncome();
+  try {
+    let html = renderDashboard({ demo: false, data: { transactions } });
+    assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹ ••••••/);
+    assert.doesNotMatch(html, /₹1,205\.30/);
+    assert.match(html, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">₹220\.95<\/div>/);
+    assert.match(html, new RegExp(`Expenses \\+ EMIs · ${year}`));
+    await unlockIncome(async () => {}, "password");
+    html = renderDashboard({ demo: false, data: { transactions } });
+    assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹1,205\.30/);
+    assert.match(html, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">₹220\.95<\/div>/);
+  } finally {
+    lockIncome();
+  }
+});
+
+test("overview yearly totals show zero for no entries and unavailable when a source is missing", async () => {
+  lockIncome();
+  try {
+    await unlockIncome(async () => {}, "password");
+    const empty = renderDashboard({ demo: false, data: { transactions: [] } });
+    assert.match(empty, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹0/);
+    assert.match(empty, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">₹0<\/div>/);
+    for (const flags of [{ transactionsAvailable: false }, { quickTransactionsAvailable: false }]) {
+      const html = renderDashboard({ demo: false, data: { transactions: [], ...flags } });
+      assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value">—<\/div>/);
+      assert.match(html, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">—<\/div>/);
+      assert.match(html, /Transaction data unavailable/);
+    }
+  } finally {
+    lockIncome();
+  }
 });
 
 test("overview breakdown reconciles shared goal allocations and includes emergency assets once", () => {

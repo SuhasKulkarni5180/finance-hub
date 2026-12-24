@@ -1,5 +1,5 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies } from "../models/finance.js";
+import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
@@ -84,8 +84,9 @@ function renderDemoDashboard() {
             <div class="metric-box-icon-wrapper">${icons.cash}</div>
             <button class="metric-toggle-btn" type="button" data-action="income-privacy" aria-label="Toggle income visibility">${icons.eye}</button>
           </div>
-          <div class="metric-box-label">Income</div>
-          <div class="metric-box-value">₹2,10,000</div>
+          <div class="metric-box-label">Yearly Income</div>
+          <div class="metric-box-value">₹25,20,000</div>
+          <div class="metric-caption">Sample calendar-year income</div>
         </div>
         
         <div class="metric-box">
@@ -96,9 +97,9 @@ function renderDemoDashboard() {
         
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.target}</div>
-          <div class="metric-box-label">Pending Amount</div>
-          <div class="metric-box-value">₹1,42,000</div>
-          <div class="metric-caption">Salary less recorded outflows</div>
+          <div class="metric-box-label">Spending</div>
+          <div class="metric-box-value">₹8,16,000</div>
+          <div class="metric-caption">Sample calendar-year expenses + EMIs</div>
         </div>
       </div>
     
@@ -250,7 +251,6 @@ function renderPrivateDashboard(data) {
     goals = [],
     holdings = [],
     retirementAccounts = [],
-    cashflow = [],
     transactions = [],
     liabilities = [],
     protectionPolicies = [],
@@ -287,12 +287,11 @@ function renderPrivateDashboard(data) {
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const monthlySalary = calculateMonthlySalaryBalance(transactions, currentMonth);
   const monthlyDataAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false;
-  const salaryDataAvailable = monthlyDataAvailable && data.incomeCategoriesAvailable !== false;
-  const pending = salaryDataAvailable ? monthlySalary.pending : null;
-  const currentCashflow = cashflow.find((period) => {
-    const periodDate = new Date(`${period.period_start}T00:00:00`);
-    return periodDate.getFullYear() === now.getFullYear() && periodDate.getMonth() === now.getMonth();
-  });
+  const year = now.getFullYear();
+  const annual = summarizeTransactions(transactions.filter((transaction) => (
+    /^\d{4}-\d{2}-\d{2}$/.test(transaction.transaction_date || "")
+    && transaction.transaction_date.startsWith(`${year}-`)
+  )));
   
   const totalWealth = wealthAllocation.total;
   const plannedPercent = totalWealth > 0 ? Math.round(wealthAllocation.planned / totalWealth * 100) : 0;
@@ -324,7 +323,7 @@ function renderPrivateDashboard(data) {
   return `<div class="dashboard-overview">${pageHeading({
     eyebrow: "Private workspace",
     title: "Your financial overview",
-    description: "Key balances, goals, and this month's cash flow.",
+    description: "Key balances, goals, and your recorded cash flow.",
     action: `<button class="month-selector">${icons.calendar}<span>${new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" }).format(now)}</span></button>`
   })}
     
@@ -370,8 +369,9 @@ function renderPrivateDashboard(data) {
             <div class="metric-box-icon-wrapper">${icons.cash}</div>
             <button class="metric-toggle-btn" type="button" data-action="income-privacy" aria-label="Toggle income visibility">${icons.eye}</button>
           </div>
-          <div class="metric-box-label">Income</div>
-          <div class="metric-box-value">${sensitiveIncome(currentCashflow ? money(currentCashflow.income) : "—", "₹ ••••••")}</div>
+          <div class="metric-box-label">Yearly Income</div>
+          <div class="metric-box-value">${monthlyDataAvailable ? sensitiveIncome(preciseMoney(annual.income), "₹ ••••••") : "—"}</div>
+          <div class="metric-caption">${monthlyDataAvailable ? `Recorded income · ${year}` : "Transaction data unavailable"}</div>
         </div>
         
         <div class="metric-box">
@@ -382,9 +382,9 @@ function renderPrivateDashboard(data) {
         
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.target}</div>
-          <div class="metric-box-label">Pending Amount</div>
-          <div class="metric-box-value ${pending !== null && pending < 0 ? "negative-text" : ""}">${pending === null ? "—" : pending < 0 ? `−${preciseMoney(-pending)}` : preciseMoney(pending)}</div>
-          <div class="metric-caption">${!salaryDataAvailable ? "Transaction data unavailable" : pending === null ? "No salary recorded this month" : "Salary less recorded outflows"}</div>
+          <div class="metric-box-label">Spending</div>
+          <div class="metric-box-value">${monthlyDataAvailable ? preciseMoney(annual.expenses + annual.loanPayments) : "—"}</div>
+          <div class="metric-caption">${monthlyDataAvailable ? `Expenses + EMIs · ${year}` : "Transaction data unavailable"}</div>
         </div>
       </div>
     
@@ -444,8 +444,8 @@ function renderPrivateDashboard(data) {
         <h3>Review Queue</h3>
       </div>
       <div class="review-queue">
-        <p class="overview-empty">Review imported and Quick Add transactions in Activity.</p>
-        <button class="link-button" type="button" data-page="expenses">Open Activity</button>
+        <p class="overview-empty">Review imported and Quick Add transactions in Expenses.</p>
+        <button class="link-button" type="button" data-page="expenses">Open Expenses</button>
       </div>
     </section>
     </div></div>`;

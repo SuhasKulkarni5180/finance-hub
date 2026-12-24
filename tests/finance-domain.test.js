@@ -1163,6 +1163,50 @@ test("investments place savings in liquid assets below other investments", () =>
   assert.match(html, /Investment assets<\/span><strong>₹66,220<\/strong><small>4 tracked assets/);
 });
 
+test("total investments sum assets and bank accounts without duplicating broker holdings", () => {
+  const html = renderInvestments({ demo: false, data: {
+    accounts: [
+      { id: "rd", name: "RD", account_type: "rd", balance_type: "asset", balance: 11243 },
+      { id: "bank", name: "Bank", account_type: "savings_account", balance_type: "asset", balance: 150 },
+      { id: "broker", name: "Brokerage", account_type: "brokerage", balance_type: "asset", balance: 5000 }
+    ],
+    holdings: [
+      { id: "fund1", name: "Fund 1", symbol: "F1", holding_type: "mutual_fund", quantity: 1, average_price: 1, current_price: 160881, source: "zerodha" },
+      { id: "fund2", name: "Fund 2", symbol: "F2", holding_type: "mutual_fund", quantity: 1, average_price: 1, current_price: 181203, source: "zerodha_coin" }
+    ],
+    retirementAccounts: [{ id: "epf", name: "EPF", account_type: "epf", balance: 10000 }],
+    goalAssetValues: [{ id: "rd-asset", financial_account_id: "rd" }],
+    goals: [
+      { id: "a", status: "active", linked_assets: [{ id: "rd-asset", allocation_percent: 50 }] },
+      { id: "b", status: "active", linked_assets: [{ id: "rd-asset", allocation_percent: 50 }] }
+    ]
+  } });
+  assert.match(html, /Total Investments<\/span><strong>₹3,53,477<\/strong><small>4 tracked assets/);
+  assert.match(html, /Broker holdings<\/span><strong>₹3,42,084<\/strong>/);
+  const empty = renderInvestments({ demo: false, data: {
+    accounts: [], holdings: [], retirementAccounts: [], goalAssetValues: [], goals: []
+  } });
+  assert.match(empty, /Total Investments<\/span><strong>₹0<\/strong><small>No assets/);
+});
+
+test("demo total investments include newly added sample assets", () => {
+  resetDemoInvestments();
+  resetDemoGoals();
+  try {
+    const total = () => {
+      const html = renderInvestments({ demo: true });
+      return Number(html.match(/Total Investments<\/span><strong>₹([\d,]+)<\/strong>/)[1].replaceAll(",", ""));
+    };
+    const initial = total();
+    saveDemoInvestment({ assetType: "savings_account", asset: { name: "Sample bank", current_value: 25000 } });
+    saveDemoInvestment({ assetType: "rd", asset: { name: "Sample RD", current_value: 40000 }, goalId: "education" });
+    assert.equal(total(), initial + 65000);
+  } finally {
+    resetDemoInvestments();
+    resetDemoGoals();
+  }
+});
+
 test("broker totals include synced holdings but not manually entered investments", () => {
   const html = renderInvestments({ demo: false, data: {
     accounts: [], retirementAccounts: [], goalAssetValues: [], goals: [],
@@ -1175,7 +1219,7 @@ test("broker totals include synced holdings but not manually entered investments
         quantity: 1, average_price: 10, current_price: 30, source: "zerodha_coin" }
     ]
   } });
-  assert.match(html, /Investment assets<\/span><strong>₹130<\/strong>/);
+  assert.match(html, /Total Investments<\/span><strong>₹130<\/strong>/);
   assert.match(html, /Broker holdings<\/span><strong>₹90<\/strong><small>2 funds and stocks/);
   assert.match(html, /Manual Fund/i);
   assert.match(html, /SYNC/);

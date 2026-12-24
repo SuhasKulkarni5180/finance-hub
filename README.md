@@ -207,6 +207,8 @@ For a scanned debit containing **CC BillPay**, the default classification is **I
 
 The Expenses summary counts Quick Add salary in its allocated budget month, including when matched to a statement credit; transaction history remains filtered by the actual date. The Pending amount is income minus recorded outflows for the selected month. The summary breaks down recorded loan payments and linked investment contributions for the selected period. Loans without a recorded payment show ₹0; unlinked Quick Add entries are grouped by their category. Protection payments are grouped by type because transactions are not linked to individual policies.
 
+The overview's yearly income uses the allocated budget year for salary, including matched statement credits. Other income without an allocation uses its transaction date; yearly spending uses calendar transaction dates.
+
 Manual matching requires migration `20261224000200_manual_quick_statement_matching.sql` and its prerequisites. It never links transactions automatically; already-linked entries must be unlinked before they can be selected again. To change a statement category, open **Edit**, choose the classification and category, and select **Save** inside the editor.
 
 Migration `20261213002000_quick_transactions.sql` permanently deletes previously stored WhatsApp captures, links, sessions and receipts. Back up and review the data, test in staging, and explicitly approve this deletion before applying the migration. `npm run supabase:push` applies all pending migrations. The older WhatsApp migration remains in migration history because it has already been applied.

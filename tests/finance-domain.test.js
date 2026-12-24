@@ -147,7 +147,7 @@ test("overview monthly outflows continue to include all recorded outflows once",
   assert.match(html, /metric-box-label">Monthly Outflows<\/div>\s*<div class="metric-box-value">₹395\.25<\/div>/);
 });
 
-test("overview yearly income and spending use transaction dates and count matched entries once", async () => {
+test("overview yearly income uses allocated months while spending uses transaction dates", async () => {
   const year = new Date().getFullYear();
   const row = (id, amount, fields = {}) => ({ id, amount, direction: "debit",
     transaction_date: `${year}-01-01`, ...fields });
@@ -173,13 +173,47 @@ test("overview yearly income and spending use transaction dates and count matche
   try {
     let html = renderDashboard({ demo: false, data: { transactions } });
     assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹ ••••••/);
-    assert.doesNotMatch(html, /₹1,205\.30/);
+    assert.doesNotMatch(html, /₹805\.20/);
     assert.match(html, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">₹220\.95<\/div>/);
     assert.match(html, new RegExp(`Expenses \\+ EMIs · ${year}`));
     await unlockIncome(async () => {}, "password");
     html = renderDashboard({ demo: false, data: { transactions } });
-    assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹1,205\.30/);
+    assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹805\.20/);
     assert.match(html, /metric-box-label">Spending<\/div>\s*<div class="metric-box-value">₹220\.95<\/div>/);
+  } finally {
+    lockIncome();
+  }
+});
+
+test("yearly income honors salary allocation across December and matched bank entries", async () => {
+  const year = new Date().getFullYear();
+  const salary = (id, date, budget, statementId = null) => ({
+    id, source: "quick", direction: "credit", transaction_type: "income", quick_category: "salary",
+    amount: 100000, transaction_date: date, budget_month: `${budget}-01`, statement_transaction_id: statementId
+  });
+  const previous = salary("previous", `${year - 1}-12-31`, `${year}-01`);
+  const november = salary("november", `${year}-11-30`, `${year}-12`, "matched-bank");
+  const december = salary("december", `${year}-12-31`, `${year + 1}-01`, "next-bank");
+  const matchedBank = applyLinkedSalaryBudget([{
+    id: "matched-bank", direction: "credit", transaction_classification: "income", income_category: "salary",
+    amount: 100000, transaction_date: `${year}-11-30`
+  }], [november])[0];
+  const nextBank = applyLinkedSalaryBudget([{
+    id: "next-bank", direction: "credit", transaction_classification: "income", income_category: "salary",
+    amount: 100000, transaction_date: `${year}-12-31`
+  }], [december])[0];
+  const bonus = { direction: "credit", income_category: "bonus", amount: 500,
+    transaction_date: `${year}-12-31` };
+  const lastYearBonus = { ...bonus, amount: 999, transaction_date: `${year - 1}-12-31` };
+  const transactions = [previous, november, december, matchedBank, nextBank, bonus, lastYearBonus];
+  lockIncome();
+  try {
+    await unlockIncome(async () => {}, "password");
+    const screenshot = renderDashboard({ demo: false, data: { transactions: [november, december, matchedBank, nextBank] } });
+    assert.match(screenshot, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹1,00,000/);
+    const html = renderDashboard({ demo: false, data: { transactions } });
+    assert.match(html, /metric-box-label">Yearly Income<\/div>\s*<div class="metric-box-value"><span class="sensitive-income"><span data-income-value="\d+">₹2,00,500/);
+    assert.match(html, new RegExp(`Allocated for ${year}`));
   } finally {
     lockIncome();
   }

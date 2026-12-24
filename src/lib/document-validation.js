@@ -1,3 +1,5 @@
+import { isBankAssetAccount } from "../models/finance.js";
+
 export const banks = [
   { name: "HDFC Bank", pattern: /\bhdfc(?:\s+bank)?\b/i },
   { name: "ICICI Bank", pattern: /\bicici(?:\s+bank)?\b/i },
@@ -123,6 +125,35 @@ export function resolveDetectedStatementAccount({ institution, suffix, bindings,
     throw new Error("This bank account label is already linked to a different account. Cannot import safely.");
   }
   return { accountId: null, accountLabel: generatedLabel, accountKey };
+}
+
+export function resolveSelectedStatementAccount({ selectedAccountId, suffix, bindings, accounts, transactions }, confirm) {
+  const selected = accounts.find((account) => account.id === selectedAccountId && isBankAssetAccount(account));
+  if (!selected) throw new Error("Choose an available bank account from Settings.");
+  const match = /^(.*?) - ([0-9]{4})$/.exec(selected.name || "");
+  const institution = String(selected.provider || match?.[1] || "").trim();
+  if (!match || !institution || institution.toLocaleLowerCase() !== match[1].trim().toLocaleLowerCase()) {
+    throw new Error("Add this bank account in Settings with its bank name and last four digits before importing.");
+  }
+  if (normalizeAccountSuffix(suffix) !== match[2]) {
+    throw new Error("The statement account number does not match the selected bank account.");
+  }
+  const selectedKey = statementAccountKey(selected.id, selected.name);
+  const selectedBinding = bindings.find((binding) => binding.account_key === selectedKey);
+  if (selectedBinding && (selectedBinding.institution.toLocaleLowerCase() !== institution.toLocaleLowerCase()
+      || selectedBinding.account_suffix !== suffix)) {
+    throw new Error("The selected bank account is already verified for a different statement account.");
+  }
+  const resolved = resolveDetectedStatementAccount({
+    institution, suffix, bindings, accounts: accounts.filter(isBankAssetAccount), transactions
+  }, confirm);
+  if (resolved.accountId && resolved.accountId !== selected.id) {
+    throw new Error("This statement is already linked to a different saved bank account.");
+  }
+  if (!resolved.accountId && !bindings.some((binding) => binding.account_key === resolved.accountKey)) {
+    throw new Error("Could not safely match this statement to the selected bank account.");
+  }
+  return { ...resolved, institution };
 }
 
 export function retirementAccountKey(accountId) {

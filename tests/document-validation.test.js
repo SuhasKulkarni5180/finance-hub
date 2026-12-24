@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   banks, confirmUncertainDocument, detectBankAccountSuffix, inspectDocumentIdentity,
-  resolveDetectedStatementAccount, retirementAccountKey, statementAccountKey
+  resolveDetectedStatementAccount, resolveSelectedStatementAccount, retirementAccountKey, statementAccountKey
 } from "../src/lib/document-validation.js";
 import { checkDocumentImport, resolveDocumentBinding } from "../src/services/documents.js";
 
@@ -60,6 +60,37 @@ test("requires confirmation before attaching a statement to an unverified legacy
   });
   input.transactions.push({ financial_account_id: null, account_label: "HDFC Bank" });
   assert.throws(() => resolveDetectedStatementAccount(input, () => true), /Multiple unverified accounts/);
+});
+
+test("selected bank account must match the statement and existing verification", () => {
+  const account = { id: "bank-1", name: "HDFC Bank - 1234", provider: "HDFC Bank", account_type: "savings_account", balance_type: "asset" };
+  const input = { selectedAccountId: "bank-1", suffix: "1234", accounts: [account], transactions: [], bindings: [] };
+  let confirmed = false;
+  assert.deepEqual(resolveSelectedStatementAccount(input, () => { confirmed = true; return true; }), {
+    accountId: "bank-1", accountLabel: "HDFC Bank - 1234", accountKey: "bank-id:bank-1", institution: "HDFC Bank"
+  });
+  assert.equal(confirmed, true);
+  assert.throws(() => resolveSelectedStatementAccount({ ...input, suffix: "5678" }, () => true), /does not match/);
+  assert.throws(() => resolveSelectedStatementAccount({ ...input, selectedAccountId: "unknown" }, () => true), /available bank account/);
+  assert.throws(() => resolveSelectedStatementAccount({ ...input, accounts: [{ ...account, name: "Old account" }] }, () => true), /Settings/);
+  assert.throws(() => resolveSelectedStatementAccount({ ...input, bindings: [
+    { account_key: "bank-id:bank-1", institution: "HDFC Bank", account_suffix: "5678" }
+  ] }, () => true), /different statement account/);
+  assert.throws(() => resolveSelectedStatementAccount({ ...input, accounts: [account, { ...account, id: "bank-2" }], bindings: [
+    { account_key: "bank-id:bank-2", institution: "HDFC Bank", account_suffix: "1234" }
+  ] }, () => true), /different saved bank account/);
+});
+
+test("selected saved bank account preserves an existing unlinked statement identity", () => {
+  const input = {
+    selectedAccountId: "bank-1", suffix: "1234",
+    accounts: [{ id: "bank-1", name: "HDFC Bank - 1234", provider: "HDFC Bank", account_type: "bank", balance_type: "asset" }],
+    bindings: [{ account_key: "bank-label:hdfc bank - 1234", institution: "HDFC Bank", account_suffix: "1234" }],
+    transactions: [{ financial_account_id: null, account_label: "HDFC Bank - 1234" }]
+  };
+  assert.deepEqual(resolveSelectedStatementAccount(input, () => { throw new Error("Already verified"); }), {
+    accountId: null, accountLabel: "HDFC Bank - 1234", accountKey: "bank-label:hdfc bank - 1234", institution: "HDFC Bank"
+  });
 });
 
 test("accepts other banks and detects overlapping bank names accurately", () => {

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyLinkedSalaryBudget, suggestQuickStatementMatches } from "../src/models/quick-statement-matching.js";
+import { applyLinkedSalaryBudget, listQuickStatementCandidates, suggestQuickStatementMatches } from "../src/models/quick-statement-matching.js";
 import { buildMonthlyCashflow, summarizeTransactions } from "../src/models/finance.js";
 import { renderTransactions, setQuickMatchFilter, setTransactionsAccount, setTransactionsMonth } from "../src/modules/transactions.js";
-import { lockIncome } from "../src/lib/income-privacy.js";
+import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { calculateFinancialHealth } from "../src/models/financial-health.js";
 
 test("suggestions require matching amount, date, type and owner, and retain ambiguity", () => {
@@ -17,32 +17,34 @@ test("suggestions require matching amount, date, type and owner, and retain ambi
     { ...statement, id: "wrong-direction", direction: "credit" }];
   assert.deepEqual(suggestQuickStatementMatches(rows).map((match) => match.transaction.id), ["s1", "s2"]);
   assert.equal(suggestQuickStatementMatches([{ ...quick, statement_transaction_id: "s1" }, statement]).length, 0);
+  assert.equal(suggestQuickStatementMatches([quick, statement, { id: "split", split_parent_id: "s1" }]).length, 0);
   assert.deepEqual(suggestQuickStatementMatches(rows, { statementId: "s2" }).map((match) => match.transaction.id), ["s2"]);
   assert.equal(suggestQuickStatementMatches(rows, { quickId: "unknown" }).length, 0);
 });
 
-test("unlinked rows can find and review their matching counterpart from either side", () => {
+test("statement rows show all unmatched Quick Add entries from any month", () => {
   setTransactionsMonth("all");
   setTransactionsAccount(null);
   const statement = { id: "s", user_id: "u", amount: 115, transaction_date: "2026-12-08",
     direction: "debit", transaction_classification: "expense", description: "Merchant", category: "ignore", account_label: "Bank" };
   const quick = { id: "q", user_id: "u", source: "quick", amount: 115, transaction_date: "2026-12-08",
     direction: "debit", transaction_type: "expense", description: "Eating Out", category: "eating_out" };
-  const data = { transactions: [statement, quick], accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true };
+  const other = { ...quick, id: "q2", transaction_date: "2026-11-07", amount: 150, transaction_type: "investment" };
+  const data = { transactions: [statement, quick, other], accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true };
   try {
     let html = renderTransactions({ demo: false, data });
-    assert.match(html, /data-find-quick-match="quick" data-match-id="q"/);
+    assert.doesNotMatch(html, /data-find-quick-match="quick"/);
     assert.match(html, /data-find-quick-match="statement" data-match-id="s"/);
     assert.match(html, /data-action="save-transaction-classification">Save/);
-    for (const [kind, id] of [["quick", "q"], ["statement", "s"]]) {
-      setQuickMatchFilter(kind, id);
-      html = renderTransactions({ demo: false, data });
-      assert.match(html, /data-quick-match="q" data-statement-id="s"/);
-      assert.match(html, /data-show-all-quick-matches/);
-    }
-    setQuickMatchFilter("quick", "missing");
+    assert.doesNotMatch(html, /Select a Quick Add transaction/);
+    setQuickMatchFilter("statement", "s");
     html = renderTransactions({ demo: false, data });
-    assert.match(html, /No available match\. Check that the date, exact amount and transaction type/);
+    assert.match(html, /data-quick-match="q" data-statement-id="s"/);
+    assert.match(html, /data-quick-match="q2" data-statement-id="s" data-match-differences="date, amount, type"/);
+    assert.match(html, /data-show-all-quick-matches>Close/);
+    assert.match(html, /2026-11-07/);
+    assert.deepEqual(listQuickStatementCandidates([statement, quick, { ...other, statement_transaction_id: "s2" },
+      { ...quick, id: "foreign", user_id: "v" }], "s").map(({ quick: item }) => item.id), ["q"]);
   } finally {
     setQuickMatchFilter(null, null);
   }
@@ -59,6 +61,11 @@ test("all ambiguous candidates remain accessible across suggestion pages", () =>
   const second = suggestQuickStatementMatches([quick, ...statements], { offset: 100 });
   assert.equal(first.length, 101);
   assert.deepEqual(second.map(({ transaction }) => transaction.id), ["s100", "s101"]);
+  const entries = Array.from({ length: 102 }, (_, index) => ({ ...quick, id: `q${index}` }));
+  assert.equal(listQuickStatementCandidates([statements[0], ...entries], "s0").length, 101);
+  assert.deepEqual(listQuickStatementCandidates([statements[0], ...entries], "s0", { offset: 100 })
+    .map(({ quick: item }) => item.id), ["q100", "q101"]);
+  assert.equal(listQuickStatementCandidates([statements[0], ...entries, { id: "split", split_parent_id: "s0" }], "s0").length, 0);
 });
 
 test("linked entries count once and retain the salary budget month", () => {
@@ -96,11 +103,12 @@ test("review panel masks income and escapes notes without automatically confirmi
     description: "Salary", note: "<private note>", category: null, income_category: "salary" };
   const statement = { id: "s", user_id: "u", amount: 500, transaction_date: "2026-12-13", direction: "credit",
     transaction_classification: "income", income_category: "salary", description: "Private salary", account_label: "Bank" };
+  setQuickMatchFilter("statement", "s");
   const html = renderTransactions({ demo: false, data: { transactions: [quick, statement], accounts: [], holdings: [],
     retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true } });
-  assert.match(html, /Possible Quick Add matches/);
+  setQuickMatchFilter(null, null);
+  assert.match(html, /Select a Quick Add transaction/);
   assert.match(html, /data-quick-match="q"/);
-  assert.match(html, /data-quick-delete="q" data-quick-suggestion-delete/);
   assert.doesNotMatch(html, /Private salary|<private note>|&lt;private note&gt;/);
 });
 
@@ -108,36 +116,42 @@ test("confirmed matches display one statement row with Quick Add details and unl
   setTransactionsMonth("all");
   setTransactionsAccount(null);
   const statement = { id: "s", user_id: "u", amount: 115, transaction_date: "2026-12-08",
-    direction: "debit", transaction_classification: "expense", description: "Synthetic merchant", category: "eating_out", account_label: "Bank" };
+    direction: "debit", transaction_classification: "expense", description: "Synthetic merchant", category: "eating_out", account_label: "HDFC Bank - 1234" };
   const quick = { id: "q", user_id: "u", source: "quick", statement_transaction_id: "s", amount: 115,
     transaction_date: "2026-12-08", direction: "debit", transaction_type: "expense",
     quick_category: "fuel", subcategory: "petrol", description: "Fuel", category: "fuel", account_label: "Quick Add", note: "<lunch>" };
   const data = { transactions: [statement, quick], accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true };
   const html = renderTransactions({ demo: false, data });
   assert.equal((html.match(/data-transaction-account-row=/g) || []).length, 1);
-  assert.match(html, /<th[^>]*>QUICK ADD<\/th>/);
-  assert.match(html, /<strong>Synthetic merchant<\/strong><span class="table-secondary">Bank<\/span>/);
-  assert.match(html, /<td>&lt;lunch&gt; - Petrol/);
+  assert.match(html, /<th[^>]*>QUICK ADD DESCRIPTION<\/th><th[^>]*>QUICK ADD TYPE<\/th>/);
+  assert.match(html, /<strong>Synthetic merchant<\/strong>/);
+  assert.match(html, /<td>Fuel · &lt;lunch&gt;<\/td><td>Expense · Fuel · Petrol<\/td>/);
+  assert.match(html, /To review <span class="badge">0<\/span>/);
   assert.doesNotMatch(html, />Matched:|>Not matched/);
   assert.match(html, /data-quick-unlink="q"/);
   assert.doesNotMatch(html, /data-quick-delete="q"/);
   assert.match(html, /All accounts<span>1<\/span>/);
+  assert.match(html, /HDFC Bank - 1234<span>1<\/span>/);
   assert.doesNotMatch(html, /data-transaction-account="Quick Add"/);
   assert.equal(summarizeTransactions(data.transactions).expenses, 115);
 
   const unlinked = renderTransactions({ demo: false, data: { ...data, transactions: [statement, { ...quick, statement_transaction_id: null }] } });
   assert.equal((unlinked.match(/data-transaction-account-row=/g) || []).length, 2);
-  assert.match(unlinked, /data-quick-match="q" data-statement-id="s"/);
-  assert.match(unlinked, /data-quick-delete="q" data-quick-suggestion-delete/);
+  assert.match(unlinked, /data-find-quick-match="statement" data-match-id="s"/);
+  assert.match(unlinked, /To review <span class="badge">1<\/span>/);
   assert.doesNotMatch(unlinked, />Matched:|>Not matched/);
   assert.equal(summarizeTransactions([statement, { ...quick, statement_transaction_id: null }]).expenses, 230);
 
-  const missingStatement = renderTransactions({ demo: false, data: { ...data, transactions: [quick] } });
-  assert.equal((missingStatement.match(/data-transaction-account-row=/g) || []).length, 1);
-  assert.match(missingStatement, /data-quick-unlink="q"/);
+  setTransactionsMonth("2026-12");
+  const differentMonth = renderTransactions({ demo: false, data: { ...data, transactions: [statement, { ...quick, transaction_date: "2026-11-08" }] } });
+  assert.match(differentMonth, /To review <span class="badge">0<\/span>/);
+  assert.match(differentMonth, /Fuel · &lt;lunch&gt;/);
+  setTransactionsMonth("2026-11");
+  assert.match(renderTransactions({ demo: false, data: { ...data, transactions: [statement, { ...quick, transaction_date: "2026-11-08" }] } }), /To review <span class="badge">0<\/span>/);
+  setTransactionsMonth("all");
 });
 
-test("confirming a match removes all suggestions involving either entry, leaving other matches", () => {
+test("confirming a match removes the entry from selection for another statement", () => {
   setTransactionsMonth("all");
   setTransactionsAccount(null);
   const statement = { id: "s1", user_id: "u", amount: 115, transaction_date: "2026-12-08",
@@ -146,17 +160,19 @@ test("confirming a match removes all suggestions involving either entry, leaving
     direction: "debit", transaction_type: "expense", quick_category: "eating_out", description: "Eating Out", category: "eating_out" };
   const rows = [statement, { ...statement, id: "s2" }, quick, { ...quick, id: "q2" }];
   const data = { transactions: rows, accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true };
-  assert.equal((renderTransactions({ demo: false, data }).match(/data-quick-match=/g) || []).length, 4);
+  setQuickMatchFilter("statement", "s2");
+  assert.equal((renderTransactions({ demo: false, data }).match(/data-quick-match=/g) || []).length, 2);
   const confirmed = rows.map((row) => row.id === "q1" ? { ...row, statement_transaction_id: "s1" } : row);
   const html = renderTransactions({ demo: false, data: { ...data, transactions: confirmed } });
   assert.equal((html.match(/data-quick-match=/g) || []).length, 1);
   assert.match(html, /data-quick-match="q2" data-statement-id="s2"/);
   assert.doesNotMatch(html, /data-quick-match="q1"|data-statement-id="s1"/);
-  assert.doesNotMatch(renderTransactions({ demo: false, data: { ...data, transactions: [statement, confirmed[2]] } }),
-    /Possible Quick Add matches/);
+  assert.match(renderTransactions({ demo: false, data: { ...data, transactions: [statement, confirmed[2]] } }),
+    /No unmatched Quick Add transactions are available/);
+  setQuickMatchFilter(null, null);
 });
 
-test("matched income keeps Quick Add details private while locked", () => {
+test("matched income keeps Quick Add details private while locked", async () => {
   lockIncome();
   setTransactionsMonth("all");
   setTransactionsAccount(null);
@@ -169,4 +185,28 @@ test("matched income keeps Quick Add details private while locked", () => {
   assert.equal((html.match(/data-transaction-account-row=/g) || []).length, 1);
   assert.doesNotMatch(html, /Private employer|Private note/);
   assert.match(html, /data-income-transaction/);
+  try {
+    await unlockIncome(async () => {}, "test");
+    const revealed = renderTransactions({ demo: false, data: { transactions: [statement, quick], accounts: [], holdings: [],
+      retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true } });
+    assert.match(revealed, /Private employer/);
+    assert.match(revealed, /Private note/);
+  } finally {
+    lockIncome();
+  }
+});
+
+test("income Quick Add details stay private when the selected bank row is a debit", () => {
+  lockIncome();
+  setTransactionsMonth("all");
+  const statement = { id: "s", user_id: "u", amount: 100, transaction_date: "2026-12-01",
+    direction: "debit", transaction_classification: "expense", description: "Merchant", account_label: "Bank" };
+  const quick = { id: "q", user_id: "u", source: "quick", amount: 120, transaction_date: "2026-11-01",
+    direction: "credit", transaction_type: "income", description: "Salary", note: "Private income note" };
+  const data = { transactions: [statement, quick], accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [], transactionsAvailable: true };
+  setQuickMatchFilter("statement", "s");
+  assert.doesNotMatch(renderTransactions({ demo: false, data }), /Private income note/);
+  setQuickMatchFilter(null, null);
+  const linked = { ...quick, statement_transaction_id: "s" };
+  assert.doesNotMatch(renderTransactions({ demo: false, data: { ...data, transactions: [statement, linked] } }), /Private income note/);
 });

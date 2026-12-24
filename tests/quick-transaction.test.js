@@ -37,6 +37,38 @@ test("structured investment, protection and liability amounts use the correct ca
   assert.throws(() => buildQuickTransaction({ ...base, transaction_type: "expense", category: "fuel", subcategory: "bike" }), /subcategory/);
 });
 
+test("quick investments require a goal without affecting other transaction types", () => {
+  const investment = { amount: "100", transaction_date: "2026-12-01",
+    transaction_type: "investment", category: "rd", note: "Synthetic note" };
+  assert.throws(() => buildQuickTransaction(investment), /Choose a goal/);
+  assert.throws(() => buildQuickTransaction({ ...investment, goal_id: " " }), /Choose a goal/);
+  assert.equal(buildQuickTransaction({ ...investment, goal_id: "goal-1" }).goal_id, "goal-1");
+  assert.equal(buildQuickTransaction({ ...investment, transaction_type: "expense", category: "rent" }).goal_id, null);
+});
+
+test("database requires goals for new quick investments and preserves legacy records", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`create table public.financial_goals(id uuid primary key);
+      create table public.quick_transactions(
+        id integer primary key, transaction_type text not null, note text,
+        goal_id uuid references public.financial_goals(id) on delete set null
+      );
+      insert into public.financial_goals values ('00000000-0000-4000-8000-000000000001');
+      insert into public.quick_transactions values (1, 'investment', 'legacy', null);`);
+    await db.exec(await readFile(new URL("../supabase/migrations/20261224000100_quick_investment_goal_required.sql", import.meta.url), "utf8"));
+    await db.exec("update public.quick_transactions set note = 'unchanged goal' where id = 1");
+    await assert.rejects(db.exec("insert into public.quick_transactions values (2, 'investment', 'new', null)"), /Choose a goal/);
+    await db.exec("insert into public.quick_transactions values (2, 'investment', 'new', '00000000-0000-4000-8000-000000000001')");
+    await db.exec("insert into public.quick_transactions values (3, 'expense', 'new', null)");
+    await assert.rejects(db.exec("update public.quick_transactions set goal_id = null where id = 2"), /Cannot remove the goal/);
+    await assert.rejects(db.exec("delete from public.financial_goals"), /Cannot remove the goal/);
+    await db.exec("delete from public.quick_transactions where id = 2; delete from public.financial_goals");
+  } finally {
+    await db.close();
+  }
+});
+
 test("quick expenses accept car maintenance and eating out", () => {
   for (const [category, label] of [["car_maintenance", "Car Maintenance and Services"], ["eating_out", "Eating Out"]]) {
     const record = buildQuickTransaction({ amount: "100", transaction_date: "2026-12-01",
@@ -135,6 +167,21 @@ test("quick entries enforce ownership, valid categories and salary months in Pos
     await db.query("update public.bank_transactions set transaction_classification='irrelevant' where id=$1", [bankId]);
     assert.equal((await db.query("select statement_transaction_id from public.quick_transactions where id=$1", [salaryId])).rows[0].statement_transaction_id, null);
     await db.query("update public.bank_transactions set transaction_classification='income' where id=$1", [bankId]);
+    await db.query("select public.link_quick_statement($1,$2)", [salaryId, bankId]);
+    await db.query("select public.unlink_quick_statement($1)", [salaryId]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261224000200_manual_quick_statement_matching.sql", import.meta.url), "utf8"));
+    await db.exec("set role authenticated");
+    await db.query("update public.bank_transactions set transaction_date='2027-01-01', amount=501 where id=$1", [bankId]);
+    await assert.rejects(db.query("select public.link_quick_statement($1,$2)", [salaryId, otherBankId]));
+    await db.query("select public.link_quick_statement($1,$2)", [salaryId, bankId]);
+    await assert.rejects(db.query("select public.link_quick_statement($1,$2)", [expenseId, bankId]));
+    await db.query("update public.bank_transactions set amount=501 where id=$1", [bankId]);
+    assert.equal((await db.query("select statement_transaction_id from public.quick_transactions where id=$1", [salaryId])).rows[0].statement_transaction_id, bankId);
+    await db.query("update public.bank_transactions set amount=502 where id=$1", [bankId]);
+    assert.equal((await db.query("select statement_transaction_id from public.quick_transactions where id=$1", [salaryId])).rows[0].statement_transaction_id, null);
+    await db.query("select public.link_quick_statement($1,$2)", [expenseId, bankId]);
+    await db.query("select public.unlink_quick_statement($1)", [expenseId]);
     await db.query("select public.link_quick_statement($1,$2)", [salaryId, bankId]);
     await db.query("delete from public.bank_transactions where id=$1", [bankId]);
     assert.equal((await db.query("select statement_transaction_id from public.quick_transactions where id=$1", [salaryId])).rows[0].statement_transaction_id, null);

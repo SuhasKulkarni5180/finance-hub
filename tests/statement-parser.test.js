@@ -167,9 +167,9 @@ test("keeps statement uploads in the private workspace rather than the demo", ()
   assert.match(privatePage, /data-document-file required/);
   assert.match(privatePage, /data-remove-document hidden>Remove file/);
   assert.match(privatePage, /name="pdfPassword" type="password"/);
-  assert.match(privatePage, /<select name="institution" id="statement-bank" required>/);
-  assert.match(privatePage, /<option value="other">Other bank<\/option>/);
-  assert.match(privatePage, /data-custom-bank-field hidden/);
+  assert.match(privatePage, /<select name="accountId" id="statement-bank" required>/);
+  assert.match(privatePage, /Add a bank account in Settings first/);
+  assert.doesNotMatch(privatePage, /<option value="other">|data-custom-bank-field/);
   assert.doesNotMatch(privatePage, /name="accountLabel"|name="accountSuffix"|Statement institution/);
   assert.match(privatePage, /id="statement-preview"/);
   assert.match(privatePage, /Files are processed on this device and are never saved/);
@@ -182,6 +182,26 @@ test("keeps statement uploads in the private workspace rather than the demo", ()
   assert.doesNotMatch(demoPage, /<form\b|<input\b/);
   assert.match(migrationPage, /npm run supabase:push/);
   assert.doesNotMatch(migrationPage, /id="statement-upload-form"/);
+});
+
+test("statement upload lists only saved bank asset accounts", () => {
+  const html = renderTransactions({ demo: false, data: { transactions: [], accounts: [
+    { id: "bank-1", name: "HDFC Bank - 1234", account_type: "savings_account", balance_type: "asset" },
+    { id: "bank-2", name: "HDFC Bank - 5678", account_type: "current_account", balance_type: "asset" },
+    { id: "other", name: "Other investment", account_type: "fd", balance_type: "asset" },
+    { id: "loan", name: "Bank loan", account_type: "bank", balance_type: "liability" }
+  ] } });
+  const select = html.match(/<select name="accountId" id="statement-bank" required>([\s\S]*?)<\/select>/)?.[1];
+  assert.ok(select);
+  assert.match(select, /value="bank-1">HDFC Bank - 1234/);
+  assert.match(select, /value="bank-2">HDFC Bank - 5678/);
+  assert.doesNotMatch(select, /other|loan|ICICI/i);
+});
+
+test("statement upload prompts the user to add a bank account when none exist", () => {
+  const html = renderTransactions({ demo: false, data: { transactions: [], accounts: [] } });
+  assert.match(html, /<select name="accountId" id="statement-bank" required><option value="">Choose a bank account<\/option><\/select>/);
+  assert.match(html, /Add a bank account in Settings first/);
 });
 
 test("renders extracted transactions as an editable review table", () => {

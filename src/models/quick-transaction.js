@@ -57,6 +57,9 @@ export function buildQuickTransaction(input) {
   const salary = input.transaction_type === "income" && input.category === "salary";
   const budgetMonth = salary ? `${input.budget_month || ""}-01` : null;
   if (salary && !validDate(budgetMonth)) throw new Error("Choose a valid salary budget month.");
+  if (input.transaction_type === "investment" && !String(input.goal_id || "").trim()) {
+    throw new Error("Choose a goal for the investment.");
+  }
   if (input.goal_id && input.transaction_type !== "investment") throw new Error("Goals can only be linked to investments.");
   return {
     amount, transaction_date: input.transaction_date, transaction_type: input.transaction_type,

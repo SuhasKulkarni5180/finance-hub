@@ -15,12 +15,32 @@ function statementType(transaction) {
   return transaction.direction === "credit" ? "income" : "expense";
 }
 
+export function quickStatementMatchDifferences(quick, transaction) {
+  return [
+    quick.transaction_date !== transaction.transaction_date && "date",
+    amountKey(quick.amount) !== amountKey(transaction.amount) && "amount",
+    (quick.transaction_type !== statementType(transaction)
+      || transaction.direction !== (quick.transaction_type === "income" ? "credit" : "debit")) && "type"
+  ].filter(Boolean);
+}
+
+export function listQuickStatementCandidates(transactions, statementId, { offset = 0, limit = 100 } = {}) {
+  const statement = transactions.find((item) => item.source !== "quick" && item.id === statementId);
+  if (!statement || statement.split_parent_id
+    || transactions.some((item) => item.split_parent_id === statement.id)
+    || transactions.some((item) => item.source === "quick" && item.statement_transaction_id === statement.id)) return [];
+  return transactions.filter((item) => item.source === "quick" && item.id && !item.statement_transaction_id
+    && (!(item.user_id || statement.user_id) || item.user_id === statement.user_id))
+    .slice(offset, offset + limit + 1).map((quick) => ({ quick, transaction: statement }));
+}
+
 export function suggestQuickStatementMatches(transactions, { offset = 0, limit = 100, quickId = null, statementId = null } = {}) {
   const quickEntries = transactions.filter((item) => item.source === "quick");
   const linked = new Set(quickEntries.map((item) => item.statement_transaction_id).filter(Boolean));
+  const splitParents = new Set(transactions.map((item) => item.split_parent_id).filter(Boolean));
   const statements = new Map();
   for (const transaction of transactions) {
-    if (transaction.source === "quick" || transaction.split_parent_id || linked.has(transaction.id)
+    if (transaction.source === "quick" || transaction.split_parent_id || splitParents.has(transaction.id) || linked.has(transaction.id)
       || (statementId && transaction.id !== statementId)) continue;
     const type = statementType(transaction);
     const amount = amountKey(transaction.amount);

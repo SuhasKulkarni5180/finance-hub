@@ -1,4 +1,4 @@
-import { getAuthenticatedUserId, getQuickAddContext, showToast, getActivePage } from "../app.js";
+import { getAuthenticatedUserId, getQuickAddContext, getWorkspaceData, showToast, getActivePage } from "../app.js";
 import { escapeHtml } from "../components/finance-ui.js";
 import { localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
 import { isIncomeVisible } from "../lib/income-privacy.js";
@@ -6,6 +6,7 @@ import { changeQuickStatementLink, deleteQuickTransaction, saveQuickTransaction 
 import { deleteDemoQuickTransaction, saveDemoQuickTransaction } from "../modules/demo-quick-transactions.js";
 import { isGoalAchieved } from "../models/goals.js";
 import { isBankAssetAccount } from "../models/finance.js";
+import { setQuickMatchFilter, setTransactionTab, setTransactionsAccount } from "../modules/transactions.js";
 
 function options(items) {
   return items.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
@@ -35,7 +36,7 @@ function openQuickAdd() {
         <label class="form-field"><span>Transaction type</span><select name="transaction_type" required><option value="">Choose type</option>${options([["expense","Expense"],["investment","Investment"],["protection","Protection"],["liability","Liability"],["income","Income"]])}</select></label>
         <label class="form-field"><span>Category</span><select name="category" required><option value="">Choose category</option></select></label>
         <label class="form-field" data-quick-subcategory hidden><span>Subcategory (optional)</span><select name="subcategory"><option value="">None</option></select></label>
-        <label class="form-field" data-quick-goal hidden><span>Goal (optional)</span><select name="goal_id"><option value="">No goal</option>${goalOptions}</select></label>
+        <label class="form-field" data-quick-goal hidden><span>Goal</span><select name="goal_id"><option value="">Choose a goal</option>${goalOptions}</select>${goalOptions ? "" : "<small>Add an active goal in Goals first.</small>"}</label>
         <label class="form-field" data-quick-salary hidden><span>Allocate salary to</span><select name="salary_allocation"><option value="next">Next Month</option><option value="current">Current Month</option><option value="custom">Custom Month</option></select></label>
         ${demo ? "" : `<label class="form-field" data-quick-salary-account hidden><span>Salary bank account</span><select name="salary_account_id"><option value="">Choose a bank account</option>${accountOptions}</select><small>${accountOptions ? "This salary will increase the selected balance." : "Add a bank account in Settings first."}</small></label>`}
         <label class="form-field" data-quick-custom-month hidden><span>Budget month</span><input type="month" name="custom_month"></label>
@@ -58,6 +59,7 @@ function updateFields(form, resetCategory = false) {
   sub.innerHTML = `<option value="">None</option>${options(subs)}`;
   form.querySelector("[data-quick-subcategory]").hidden = !subs.length;
   form.querySelector("[data-quick-goal]").hidden = type !== "investment";
+  form.elements.goal_id.required = type === "investment";
   if (type !== "investment") form.elements.goal_id.value = "";
   const salary = type === "income" && category.value === "salary";
   form.querySelector("[data-quick-salary]").hidden = !salary;
@@ -88,13 +90,13 @@ export function initializeQuickAddRoutes() {
     const matchButton = event.target.closest("[data-quick-match], [data-quick-unlink]");
     if (matchButton) {
       if (matchButton.closest("[data-income-transaction]") && !isIncomeVisible()) {
-        matchButton.closest("[data-income-transaction]").querySelector('[data-action="income-privacy"]')?.click();
+        document.querySelector('[data-action="income-privacy"]')?.click();
         return;
       }
       const unlink = matchButton.hasAttribute("data-quick-unlink");
       const message = unlink
         ? "Unlink these entries? Both will count separately until matched again."
-        : "Are these the same payment? The statement will count once; your Quick Add note and goal will be retained.";
+        : `${matchButton.dataset.matchDifferences ? `Warning: ${matchButton.dataset.matchDifferences} differ. ` : ""}Are these the same payment? The statement amount and classification will count; the Quick Add entry will no longer count separately.`;
       if (!window.confirm(message)) return;
       const owner = getAuthenticatedUserId();
       const errorElement = matchButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
@@ -107,6 +109,12 @@ export function initializeQuickAddRoutes() {
         unlink ? matchButton.dataset.quickUnlink : matchButton.dataset.quickMatch,
         matchButton.dataset.statementId, owner).then(() => {
         if (getAuthenticatedUserId() === owner) {
+          setQuickMatchFilter(null, null);
+          if (!unlink) {
+            const statement = getWorkspaceData()?.transactions?.find((row) => row.source !== "quick" && row.id === matchButton.dataset.statementId);
+            setTransactionsAccount(statement ? String(statement.account_label || "").trim() || "Unassigned" : null);
+            setTransactionTab("all");
+          }
           document.dispatchEvent(new CustomEvent("financehub:refresh"));
           showToast(unlink ? "Transactions unlinked." : "Match confirmed.");
         }

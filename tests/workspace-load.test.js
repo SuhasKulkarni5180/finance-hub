@@ -589,7 +589,7 @@ test("category updates verify the persisted owner-scoped transaction", async () 
   }
 });
 
-test("investment saving requires a goal and permits matching asset and goal names", async () => {
+test("investment saving permits unassigned savings but requires goals for deposits", async () => {
   const originalUrl = process.env.VITE_SUPABASE_URL;
   const originalKey = process.env.VITE_SUPABASE_ANON_KEY;
   process.env.VITE_SUPABASE_URL = "https://example.invalid";
@@ -603,9 +603,13 @@ test("investment saving requires a goal and permits matching asset and goal name
     let captured;
     client.rpc = async (name, args) => {
       captured = { name, args };
-      return { data: { asset_id: "asset-1", goal_id: "goal-1" }, error: null };
+      return { data: { asset_id: "asset-1", goal_id: args.p_goal_id || (args.p_new_goal ? "goal-1" : null) }, error: null };
     };
     const asset = { name: "House", current_value: 1000 };
+    await saveFinancialAssetWithGoal({ assetType: "savings_account", asset });
+    assert.equal(captured.args.p_asset_type, "savings_account");
+    assert.equal(captured.args.p_goal_id, null);
+    assert.equal(captured.args.p_new_goal, null);
     await assert.rejects(saveFinancialAssetWithGoal({ assetType: "rd", asset }), /Choose an existing goal/);
     await assert.rejects(saveFinancialAssetWithGoal({ assetType: "rd", asset, keepGoalAllocations: true }), /Choose an existing goal/);
     const result = await saveFinancialAssetWithGoal({
@@ -636,6 +640,76 @@ test("investment saving requires a goal and permits matching asset and goal name
     else process.env.VITE_SUPABASE_URL = originalUrl;
     if (originalKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
     else process.env.VITE_SUPABASE_ANON_KEY = originalKey;
+  }
+});
+
+test("changing from savings to a deposit restores mandatory goal selection", async () => {
+  const globals = ["document", "window"];
+  const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const listeners = {};
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    readyState: "loading",
+    addEventListener(name, callback) { (listeners[name] ||= []).push(callback); }
+  } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  try {
+    const { initializeInvestmentRoutes } = await server.ssrLoadModule("/src/routes/investments.js");
+    initializeInvestmentRoutes();
+    const type = { value: "savings_account" };
+    const noGoal = { disabled: false, hidden: false };
+    const goalMode = { value: "no_goal", querySelector() { return noGoal; } };
+    const goalId = { options: [{}, {}], required: false };
+    const existing = { hidden: true, querySelector() { return goalId; } };
+    const goalName = { name: "goalName", required: false };
+    const newFields = { hidden: true, querySelectorAll() { return [goalName]; } };
+    const help = { textContent: "" };
+    const groups = ["deposits", "holdings", "retirement"].map((name) => ({
+      dataset: { assetFields: name }, hidden: false, querySelectorAll() { return []; }
+    }));
+    const form = {
+      elements: { goalMode, goalId },
+      querySelector(selector) {
+        return {
+          "#investment-asset-type": type,
+          ".asset-existing-goal-field": existing,
+          '[data-goal-fields="create_new"]': newFields,
+          "[data-goal-help]": help
+        }[selector];
+      },
+      querySelectorAll() { return groups; }
+    };
+    const change = () => {
+      for (const listener of listeners.change) listener({ target: { form, matches() { return true; } } });
+    };
+    change();
+    assert.equal(goalMode.value, "no_goal");
+    assert.equal(goalId.required, false);
+    type.value = "rd";
+    change();
+    assert.equal(goalMode.value, "existing");
+    assert.equal(noGoal.disabled, true);
+    assert.equal(goalId.required, true);
+    assert.equal(existing.hidden, false);
+    type.value = "savings_account";
+    goalMode.value = "no_goal";
+    change();
+    assert.equal(noGoal.disabled, false);
+    assert.equal(goalId.required, false);
+    assert.equal(existing.hidden, true);
+    goalId.options = [{}];
+    type.value = "fd";
+    change();
+    assert.equal(goalMode.value, "create_new");
+    assert.equal(newFields.hidden, false);
+    assert.equal(goalName.required, true);
+  } finally {
+    await server.close();
+    for (const name of globals) {
+      const original = originals.get(name);
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    }
   }
 });
 

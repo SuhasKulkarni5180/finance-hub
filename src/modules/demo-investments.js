@@ -35,7 +35,7 @@ export function saveDemoInvestment({ assetType, assetId = null, asset, goalId = 
   if (assetId && !existing) throw new Error("Sample asset not found.");
   if (goalId && newGoal) throw new Error("Choose one sample goal assignment.");
   if (goalId && !listDemoGoals().some((goal) => goal.id === goalId)) throw new Error("Sample goal not found.");
-  if (!["epf", "nps"].includes(assetType) && !goalId && !newGoal && !(existing && keepGoalAllocations)) {
+  if (!["savings_account", "epf", "nps"].includes(assetType) && !goalId && !newGoal && !(existing && keepGoalAllocations)) {
     throw new Error("Choose or create a sample goal for this investment.");
   }
   if (["mutual_fund", "stocks"].includes(assetType)) {

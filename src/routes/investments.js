@@ -36,6 +36,19 @@ function updateAssetFormVisibility(form) {
     }
   }
 
+  const optionalGoal = ["savings_account", "epf", "nps"].includes(type);
+  const noGoal = form.elements.goalMode.querySelector('option[value="no_goal"]');
+  if (noGoal) {
+    const wasNoGoal = form.elements.goalMode.value === "no_goal";
+    noGoal.hidden = !optionalGoal;
+    noGoal.disabled = !optionalGoal;
+    if (!optionalGoal && wasNoGoal) {
+      form.elements.goalMode.value = form.elements.goalId.options.length > 1 ? "existing" : "create_new";
+    }
+  }
+  form.querySelector("[data-goal-help]").textContent = optionalGoal
+    ? "Goal assignment is optional for this account."
+    : "Goal assignment is required for this investment.";
   const goalMode = form.elements.goalMode.value;
   const existingGoalField = form.querySelector(".asset-existing-goal-field");
   const newGoalFields = form.querySelector('[data-goal-fields="create_new"]');
@@ -116,7 +129,7 @@ async function saveAsset(event) {
   submitButton.disabled = true;
   submitButton.textContent = "Saving…";
   try {
-    if (!["epf", "nps"].includes(type)) {
+    if (!["savings_account", "epf", "nps"].includes(type)) {
       const currentAsset = dialog.dataset.assetId ? getInvestmentAsset(type, dialog.dataset.assetId) : null;
       if (!["existing", "create_new", "keep"].includes(goalMode)
         || (goalMode === "existing" && !goalId)
@@ -137,9 +150,9 @@ async function saveAsset(event) {
     dialog.close();
     document.dispatchEvent(new CustomEvent(demo ? "financehub:demo-refresh" : "financehub:refresh"));
     const retirementAccount = ["epf", "nps"].includes(type);
-    showToast(demo ? "Sample asset and goal assignment saved for this demo session." : retirementAccount
-      ? dialog.dataset.assetId ? "Retirement account and goal assignment updated." : "Retirement account and goal assignment saved."
-      : dialog.dataset.assetId ? "Investment asset and goal assignment updated." : "Investment asset and goal assignment saved.");
+    showToast(demo ? "Sample asset saved for this demo session." : retirementAccount
+      ? dialog.dataset.assetId ? "Retirement account updated." : "Retirement account saved."
+      : dialog.dataset.assetId ? "Investment asset updated." : "Investment asset saved.");
   } catch (error) {
     console.error("Could not save investment asset:", error);
     setDialogError(dialog, error.message || "Could not save this investment asset.");

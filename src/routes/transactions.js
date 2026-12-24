@@ -3,7 +3,7 @@ import { readPdfDocument } from "../lib/pdf-file.js";
 import { isTransactionCategory } from "../lib/statement-parser.js";
 import { setDocumentUploadBusy } from "../lib/document-upload-controls.js";
 import {
-  banks, confirmUncertainDocument, detectBankAccountSuffix, inspectDocumentIdentity, resolveDetectedStatementAccount
+  confirmUncertainDocument, detectBankAccountSuffix, inspectDocumentIdentity, resolveSelectedStatementAccount
 } from "../lib/document-validation.js";
 import {
   applyRememberedStatementCategories,
@@ -524,22 +524,17 @@ async function scanStatement(form) {
     if (workspace?.transactionClassificationsAvailable === false) {
       throw new Error("Apply the latest Supabase migrations to enable the transaction classification workflow.");
     }
-    const bank = String(formData.get("institution") || "");
-    const enteredBank = bank === "other" ? String(formData.get("customBankName") || "").trim() : bank;
-    const institution = banks.find((item) => item.name.toLocaleLowerCase() === enteredBank.toLocaleLowerCase())?.name || enteredBank;
-    if (!institution || (bank !== "other" && !banks.some((item) => item.name === institution))) {
-      throw new Error("Choose a bank or enter the other bank's name.");
-    }
     const suffix = detectBankAccountSuffix(pdf.text);
-    const identity = inspectDocumentIdentity({ text: pdf.text, kind: "bank", institution, suffix });
     const bindings = await listBankDocumentBindings(owner);
     let accountConfirmation = "";
-    const { accountId, accountLabel, accountKey } = resolveDetectedStatementAccount({
-      institution, suffix, bindings, accounts: workspace?.accounts || [], transactions: workspace?.transactions || []
+    const { accountId, accountLabel, accountKey, institution } = resolveSelectedStatementAccount({
+      selectedAccountId: String(formData.get("accountId") || ""), suffix, bindings,
+      accounts: workspace?.accounts || [], transactions: workspace?.transactions || []
     }, (message) => {
       accountConfirmation = message;
       return true;
     });
+    const identity = inspectDocumentIdentity({ text: pdf.text, kind: "bank", institution, suffix });
     confirmUncertainDocument(identity.uncertainties, (message) => window.confirm(message), accountConfirmation);
     const savedInstitution = bindings.find((binding) => binding.account_key === accountKey)?.institution || institution;
     const previousImport = await getDocumentImport(pdf.hash, owner);
@@ -736,14 +731,7 @@ export function initializeTransactionRoutes() {
   });
 
   document.addEventListener("change", (event) => {
-    if (event.target.id === "statement-bank") {
-      const field = event.target.form.querySelector("[data-custom-bank-field]");
-      const input = field.querySelector("input");
-      const custom = event.target.value === "other";
-      field.hidden = !custom;
-      input.disabled = !custom;
-      input.required = custom;
-    } else if (event.target.id === "transactions-month") {
+    if (event.target.id === "transactions-month") {
       setTransactionsMonth(event.target.value);
       rerenderExpensesFromCache();
     } else if (event.target.matches(".transaction-classification-select")) {
@@ -1125,7 +1113,7 @@ export function initializeTransactionRoutes() {
     const findMatch = event.target.closest("[data-find-quick-match]");
     if (findMatch) {
       if (findMatch.closest("[data-income-transaction]") && !isIncomeVisible()) {
-        findMatch.closest("[data-income-transaction]").querySelector('[data-action="income-privacy"]')?.click();
+        document.querySelector('[data-action="income-privacy"]')?.click();
         return;
       }
       if (document.querySelector(".transaction-classification-editor:not([hidden])")) {

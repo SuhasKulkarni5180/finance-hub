@@ -3049,6 +3049,10 @@ body { color: #202137; } /* Contrast ratio: 10.5:1 against white */
 }
 
 /* Activity Page Styles */
+.activity-header {
+  margin-bottom: 16px;
+}
+
 .activity-container {
   display: grid;
   grid-template-columns: 1fr 280px;
@@ -3059,6 +3063,7 @@ body { color: #202137; } /* Contrast ratio: 10.5:1 against white */
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .summary-cards {
@@ -3509,9 +3514,18 @@ body { color: #202137; } /* Contrast ratio: 10.5:1 against white */
     flex-direction: column;
   }
 
-  .search-input,
-  .filter-button {
+  .search-input {
     width: 100%;
+  }
+
+  .filter-actions {
+    max-width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .filter-actions .danger-button {
+    flex: 0 0 auto;
   }
 
 

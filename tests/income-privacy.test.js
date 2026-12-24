@@ -7,7 +7,6 @@ import {
   unlockIncome
 } from "../src/lib/income-privacy.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
-import { renderAIInsights } from "../src/modules/ai-insights.js";
 import { renderStatementPreview, renderTransactions, setTransactionsMonth } from "../src/modules/transactions.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 
@@ -107,6 +106,136 @@ test("locking while verification is pending prevents a late unlock", async () =>
   assert.equal(isIncomeVisible(), false);
 });
 
+test("privacy settings require verification to weaken protection and persist per account", async () => {
+  const savedLocal = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const savedSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const local = new Map();
+  const session = new Map();
+  const storage = (values) => ({
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key)
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage(local) });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage(session) });
+  try {
+    const privacy = await import("../src/lib/income-privacy.js?settings-account-test");
+    privacy.setIncomePrivacyUser("account-a");
+    assert.deepEqual(privacy.getIncomePrivacySettings(), { hideByDefault: true, requireAuthentication: true });
+    assert.equal(privacy.isIncomeVisible(), false);
+    assert.throws(() => privacy.revealIncome(), /Authentication is required/);
+    await assert.rejects(privacy.setIncomePrivacySetting("requireAuthentication", false, async () => {
+      throw new Error("Incorrect password");
+    }, "wrong"), /Incorrect password/);
+    assert.equal(privacy.getIncomePrivacySettings().requireAuthentication, true);
+    const savedSetItem = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = () => { throw new Error("Storage unavailable"); };
+    await assert.rejects(privacy.setIncomePrivacySetting("requireAuthentication", false, async () => {}, "correct"), /Storage unavailable/);
+    assert.equal(privacy.getIncomePrivacySettings().requireAuthentication, true);
+    globalThis.localStorage.setItem = savedSetItem;
+    await privacy.setIncomePrivacySetting("requireAuthentication", false, async (password) => {
+      assert.equal(password, "correct");
+    }, "correct");
+    privacy.revealIncome();
+    assert.equal(privacy.isIncomeVisible(), true);
+    await privacy.setIncomePrivacySetting("hideByDefault", false, async () => {}, "correct");
+    privacy.setIncomePrivacyUser(null);
+    privacy.setIncomePrivacyUser("account-b");
+    assert.deepEqual(privacy.getIncomePrivacySettings(), { hideByDefault: true, requireAuthentication: true });
+    assert.equal(privacy.isIncomeVisible(), false);
+    privacy.setIncomePrivacyUser("account-a");
+    assert.deepEqual(privacy.getIncomePrivacySettings(), { hideByDefault: false, requireAuthentication: false });
+    assert.equal(privacy.isIncomeVisible(), true);
+    await privacy.setIncomePrivacySetting("requireAuthentication", true);
+    assert.equal(privacy.isIncomeVisible(), false);
+    assert.throws(() => privacy.revealIncome(), /Authentication is required/);
+    await privacy.setIncomePrivacySetting("hideByDefault", true);
+    privacy.setIncomePrivacyUser(null);
+    privacy.setIncomePrivacyUser("account-a");
+    assert.equal(privacy.isIncomeVisible(), false);
+    assert.deepEqual(privacy.getIncomePrivacySettings(), { hideByDefault: true, requireAuthentication: true });
+  } finally {
+    if (savedLocal) Object.defineProperty(globalThis, "localStorage", savedLocal);
+    else delete globalThis.localStorage;
+    if (savedSession) Object.defineProperty(globalThis, "sessionStorage", savedSession);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test("privacy setting changes synchronize tabs and cancel stale verification", async () => {
+  const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const savedLocal = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const savedSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const local = new Map();
+  const session = new Map();
+  const storage = (values) => ({
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key)
+  });
+  const channels = [];
+  class Channel {
+    constructor() { channels.push(this); }
+    addEventListener(_type, listener) { this.listener = listener; }
+    postMessage(data) {
+      for (const other of channels) if (other !== this && other.listener) other.listener({ data });
+    }
+  }
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { BroadcastChannel: Channel } });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage(local) });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage(session) });
+  try {
+    const first = await import("../src/lib/income-privacy.js?settings-first-tab");
+    const second = await import("../src/lib/income-privacy.js?settings-second-tab");
+    first.setIncomePrivacyUser("account-a");
+    second.setIncomePrivacyUser("account-a");
+    await first.setIncomePrivacySetting("requireAuthentication", false, async () => {}, "correct");
+    assert.equal(second.getIncomePrivacySettings().requireAuthentication, false);
+    first.revealIncome();
+    assert.equal(second.isIncomeVisible(), true);
+    await second.setIncomePrivacySetting("requireAuthentication", true);
+    assert.equal(first.getIncomePrivacySettings().requireAuthentication, true);
+    assert.equal(first.isIncomeVisible(), false);
+    assert.equal(second.isIncomeVisible(), false);
+    let finish;
+    const pending = first.setIncomePrivacySetting("hideByDefault", false, () => new Promise((resolve) => { finish = resolve; }), "password");
+    first.setIncomePrivacyUser("account-b");
+    finish();
+    await assert.rejects(pending, /session or privacy settings changed/i);
+    assert.equal(first.getIncomePrivacySettings().hideByDefault, true);
+  } finally {
+    if (savedWindow) Object.defineProperty(globalThis, "window", savedWindow);
+    else delete globalThis.window;
+    if (savedLocal) Object.defineProperty(globalThis, "localStorage", savedLocal);
+    else delete globalThis.localStorage;
+    if (savedSession) Object.defineProperty(globalThis, "sessionStorage", savedSession);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test("income totals and statement credits render masked until revealed", async () => {
+  lockIncome();
+  setTransactionsMonth("all");
+  const date = new Date();
+  const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
+  const transaction = { id: "income", transaction_date: month, description: "PRIVATE CREDIT",
+    direction: "credit", transaction_classification: "income", income_category: "salary", amount: 12345 };
+  const data = { accounts: [], holdings: [], liabilities: [], goals: [], retirementAccounts: [], transactions: [transaction],
+    transactionsAvailable: true, cashflow: [{ period_start: month, income: 12345, expenses: 0 }] };
+  try {
+    assert.doesNotMatch(renderDashboard({ demo: false, data }), /12,345/);
+    const preview = renderStatementPreview({ rows: [transaction], fileName: "PRIVATE FILE", accountLabel: "Bank" });
+    assert.doesNotMatch(preview, /PRIVATE CREDIT|PRIVATE FILE|12,345/);
+    assert.match(preview, /data-income-revealed hidden/);
+    assert.doesNotMatch(renderTransactions({ data: { transactions: [transaction] } }), /PRIVATE CREDIT|12,345/);
+    await unlockIncome(async () => {}, "correct");
+    assert.match(renderDashboard({ demo: false, data }), /12,345/);
+    assert.match(renderStatementPreview({ rows: [transaction], fileName: "PRIVATE FILE", accountLabel: "Bank" }), /PRIVATE CREDIT/);
+  } finally {
+    lockIncome();
+  }
+});
+
 test("income views mask credits and derived values until verified", async () => {
   lockIncome();
   setTransactionsMonth("all");
@@ -131,7 +260,6 @@ test("income views mask credits and derived values until verified", async () => 
   };
   const render = () => [
     renderDashboard({ demo: false, data }),
-    renderAIInsights({ demo: false, data }),
     renderTransactions({ demo: false, data }),
     renderStatementPreview({ rows: [transaction], fileName: "PRIVATE-PAYROLL-FILE.csv", accountLabel: "Bank" })
   ];
@@ -141,9 +269,8 @@ test("income views mask credits and derived values until verified", async () => 
     }
     assert.match(sensitiveIncome("a secret"), /---/);
     await unlockIncome(async () => {}, "password");
-    const [dashboard, insights, history, preview] = render();
+    const [dashboard, history, preview] = render();
     assert.match(dashboard, /8,76,54,321/);
-    assert.match(insights, /100% saved/);
     assert.match(history, /PRIVATE PAYROLL MARKER/);
     assert.match(history, /8,76,54,321/);
     assert.match(preview, /PRIVATE REFERENCE MARKER/);

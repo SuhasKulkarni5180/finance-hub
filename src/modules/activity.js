@@ -175,7 +175,6 @@ export function renderActivity({ data, demo }) {
     <div class="activity-sidebar">
       <div class="sidebar-card upload-card">
         <h3>Upload bank statement</h3>
-        <p>Get better insights & auto-categorise transactions.</p>
         <button type="button" data-action="open-upload" class="sidebar-action">›</button>
       </div>
 

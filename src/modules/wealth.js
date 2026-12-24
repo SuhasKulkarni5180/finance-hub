@@ -14,7 +14,7 @@ function summaryCard(title, value, description, page, demo, detail = "") {
 }
 
 function detailRow(name, type, value, page) {
-  const destination = { expenses: "Activity", investments: "Investments", retirement: "Retirement", liabilities: "Liabilities" }[page];
+  const destination = { expenses: "Expenses", investments: "Investments", retirement: "Retirement", liabilities: "Liabilities" }[page];
   return `<div class="wealth-detail-item">
     <div class="wealth-detail-info"><h4 class="wealth-detail-title">${escapeHtml(name)}</h4><p class="wealth-detail-meta">${type}</p></div>
     <div class="wealth-detail-amount">${preciseMoney(value)}</div>

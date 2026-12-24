@@ -4,6 +4,37 @@ import { banks } from "../lib/document-validation.js";
 import { isBankAssetAccount } from "../models/finance.js";
 import packageInfo from "../../package.json" with { type: "json" };
 
+export const clearableSections = {
+  transactions: {
+    label: "Expenses and transaction history",
+    description: "Deletes all statement and Quick Add transactions, including income, investments, premiums and EMIs, plus saved monthly cashflow, bank import and reconciliation history. Linked salary, investment and loan balances are reversed. Bank verification remains."
+  },
+  investments: {
+    label: "Investments",
+    description: "Deletes holdings, RDs, FDs and brokerage accounts and their goal assignments. Savings accounts are cleared separately under Bank accounts. Linked transactions or liabilities must be unlinked first. Broker connections remain and a later sync may restore holdings."
+  },
+  retirement: {
+    label: "Retirement",
+    description: "Deletes retirement accounts, their goal assignments, and EPF passbook import and verification history. Linked transactions must be removed or reclassified first."
+  },
+  protection: {
+    label: "Protection",
+    description: "Deletes insurance policies. Statement premium payments shown in Protection must be removed or reclassified in Expenses first. Quick Add payment history remains in Expenses."
+  },
+  goals: {
+    label: "Goals",
+    description: "Deletes all goals, goal contributions and asset assignments, including archived goals. Assets remain. Transactions linked to goals must be reassigned or deleted first."
+  },
+  liabilities: {
+    label: "Liabilities",
+    description: "Deletes recorded loans and liabilities. Linked EMI transactions must be removed or reclassified in Expenses first. Other transaction history remains."
+  },
+  bank_accounts: {
+    label: "Bank accounts",
+    description: "Deletes bank, savings and current accounts and their associated bank import and verification history. Accounts linked to transactions, goals or investments must be unlinked first."
+  }
+};
+
 export function renderGlobalDisclaimer() {
   return `<footer class="app-disclaimer">
     <strong>Finance Hub</strong><span>Developed by Suhas Kulkarni.</span>
@@ -129,6 +160,11 @@ export function renderSettings({ demo, data = {} }) {
         <p>Permanently delete your financial records and import history. Your sign-in, settings and connections stay. Connected services may restore data when synced again.</p>
         ${demo ? "<p>Available in your private workspace only.</p>" : '<button class="danger-button" type="button" data-action="open-financial-reset">Clear financial data</button>'}
       </section>
+      <section class="card info-card"><h2>Clear a section</h2>
+        <p>Clear selected records without clearing the entire workspace. Linked records may need attention first. Health snapshots are removed; transaction, asset and liability clears also remove net worth snapshots.</p>
+        ${demo ? "<p>Available in your private workspace only.</p>" : `<div class="settings-actions">${Object.entries(clearableSections).map(([key, section]) =>
+          `<button class="secondary-button" type="button" data-action="open-section-reset" data-section="${key}">Clear ${escapeHtml(section.label)}</button>`).join("")}</div>`}
+      </section>
     </div>
     ${demo ? "" : `<dialog class="finance-dialog" id="bank-account-dialog" aria-labelledby="bank-account-title">
       <form class="finance-dialog-form" id="bank-account-form">
@@ -139,6 +175,16 @@ export function renderSettings({ demo, data = {} }) {
         <p class="statement-upload-note">Enter the current balance, including any salary already received. Only new Quick Add salary entries increase this amount. Bank and account digits cannot be changed after statement verification or import.</p>
         <p class="finance-dialog-error" role="alert" hidden></p>
         <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-bank-account">Cancel</button><button class="primary-button" type="submit">Save account</button></div>
+      </form>
+    </dialog><dialog class="finance-dialog" id="section-reset-dialog" aria-labelledby="section-reset-title">
+      <form class="finance-dialog-form" id="section-reset-form">
+        <div class="finance-dialog-header"><h2 id="section-reset-title"></h2></div>
+        <p data-section-reset-description></p>
+        <p data-section-reset-snapshots></p>
+        <p>This cannot be undone. Your sign-in, settings and connections remain.</p>
+        <label class="form-field"><span>Type DELETE to confirm</span><input name="confirmation" autocomplete="off" required></label>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-section-reset">Cancel</button><button class="danger-button" type="submit">Clear section</button></div>
       </form>
     </dialog><dialog class="finance-dialog" id="financial-reset-dialog" aria-labelledby="financial-reset-title">
       <form class="finance-dialog-form" id="financial-reset-form">

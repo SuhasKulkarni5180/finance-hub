@@ -7,7 +7,6 @@ import { renderStatementPreview } from "../src/modules/transactions.js";
 import { renderGoals, setGoalFilter, setGoalWealthFilter } from "../src/modules/goals.js";
 import { calculateOverviewWealthAllocation } from "../src/models/goals.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
-import { renderAIInsights } from "../src/modules/ai-insights.js";
 import { renderBillSplitRow } from "../src/modules/credit-bill-split.js";
 import { renderRetirement } from "../src/modules/retirement.js";
 
@@ -136,9 +135,6 @@ test("goal filters separate active, achieved and read-only archived records", ()
     assert.match(html, /data-action="delete-goal" data-goal-id="a"/);
     assert.match(html, /data-action="connect">Sync Zerodha/);
     assert.doesNotMatch(html, /Achieved Example|Archived Example/);
-    const insights = renderAIInsights({ data, demo: false });
-    assert.match(insights, /Active Example/);
-    assert.doesNotMatch(insights, /Achieved Example|Archived Example/);
     setGoalFilter("achieved");
     html = renderGoals({ data, demo: false });
     assert.match(html, /id="goal-tab-achieved"[^>]*aria-selected="true" tabindex="0"/);

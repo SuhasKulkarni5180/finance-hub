@@ -1,12 +1,14 @@
 import { getAuthenticatedUserId, getWorkspaceData, isDemoMode, showToast } from "../app.js";
-import { deleteManualBankAccount, resetFinancialData, saveManualBankAccount } from "../services/finance.js";
+import { clearFinancialSection, deleteManualBankAccount, resetFinancialData, saveManualBankAccount } from "../services/finance.js";
 import { isBankAssetAccount } from "../models/finance.js";
+import { clearableSections } from "../modules/application-info.js";
 
 let busy = false;
 let expectedUserId = null;
 let bankBusy = false;
 let bankEdit = null;
 let bankUserId = null;
+let selectedSection = null;
 
 export function initializeSettingsRoutes() {
   document.addEventListener("click", (event) => {
@@ -57,6 +59,29 @@ export function initializeSettingsRoutes() {
       bankDialog.close();
       return;
     }
+    const sectionDialog = document.querySelector("#section-reset-dialog");
+    if (action === "open-section-reset" && sectionDialog && !isDemoMode() && !busy) {
+      const section = event.target.closest("[data-action]").dataset.section;
+      if (!Object.hasOwn(clearableSections, section)) return;
+      expectedUserId = getAuthenticatedUserId();
+      if (!expectedUserId) return showToast("Sign in before clearing financial data.");
+      selectedSection = section;
+      const form = sectionDialog.querySelector("form");
+      form.reset();
+      form.querySelector(".finance-dialog-error").hidden = true;
+      form.querySelector("#section-reset-title").textContent = `Clear ${clearableSections[section].label}?`;
+      form.querySelector("[data-section-reset-description]").textContent = clearableSections[section].description;
+      const snapshots = section === "transactions" || ["investments", "retirement", "liabilities", "bank_accounts"].includes(section)
+        ? "Financial health and net worth snapshots are also deleted."
+        : "Financial health snapshots are also deleted.";
+      form.querySelector("[data-section-reset-snapshots]").textContent = snapshots;
+      sectionDialog.showModal();
+      return;
+    }
+    if (action === "cancel-section-reset" && sectionDialog && !busy) {
+      sectionDialog.close();
+      return;
+    }
     const dialog = document.querySelector("#financial-reset-dialog");
     if (action === "open-financial-reset" && dialog && !isDemoMode() && !busy) {
       expectedUserId = getAuthenticatedUserId();
@@ -74,6 +99,7 @@ export function initializeSettingsRoutes() {
 
   document.addEventListener("cancel", (event) => {
     if (event.target.id === "financial-reset-dialog" && busy) event.preventDefault();
+    if (event.target.id === "section-reset-dialog" && busy) event.preventDefault();
     if (event.target.id === "bank-account-dialog" && bankBusy) event.preventDefault();
   }, true);
 
@@ -111,7 +137,7 @@ export function initializeSettingsRoutes() {
       }
       return;
     }
-    if (form.id !== "financial-reset-form") return;
+    if (!["financial-reset-form", "section-reset-form"].includes(form.id)) return;
     event.preventDefault();
     if (busy) return;
     const dialog = form.closest("dialog");
@@ -131,10 +157,17 @@ export function initializeSettingsRoutes() {
     const buttons = form.querySelectorAll("button");
     buttons.forEach((button) => { button.disabled = true; });
     try {
-      await resetFinancialData(expectedUserId);
+      if (form.id === "section-reset-form") {
+        if (!Object.hasOwn(clearableSections, selectedSection)) throw new Error("Choose a valid section to clear.");
+        await clearFinancialSection(selectedSection, expectedUserId);
+      } else {
+        await resetFinancialData(expectedUserId);
+      }
       dialog.close();
-      document.dispatchEvent(new CustomEvent("financehub:refresh"));
-      showToast("Your financial data has been cleared.");
+      if (getAuthenticatedUserId() === expectedUserId) {
+        document.dispatchEvent(new CustomEvent("financehub:refresh"));
+        showToast(form.id === "section-reset-form" ? "The selected section has been cleared." : "Your financial data has been cleared.");
+      }
     } catch (error) {
       console.error("Could not clear financial data:", error);
       errorElement.textContent = error.message || "Could not clear financial data.";

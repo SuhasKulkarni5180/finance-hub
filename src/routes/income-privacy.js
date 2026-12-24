@@ -1,5 +1,8 @@
 import { verifyCurrentUserPassword } from "../lib/auth.js";
-import { isIncomeVisible, lockIncome, onIncomeVisibilityChange, unlockIncome } from "../lib/income-privacy.js";
+import {
+  getIncomePrivacySettings, isIncomeVisible, lockIncome, onIncomeVisibilityChange,
+  revealIncome, setIncomePrivacySetting, unlockIncome
+} from "../lib/income-privacy.js";
 
 export function initializeIncomePrivacy() {
   const dialog = document.createElement("dialog");
@@ -16,14 +19,24 @@ export function initializeIncomePrivacy() {
   const passwordInput = form.querySelector('input[name="password"]');
   const errorElement = form.querySelector(".finance-dialog-error");
   const submitButton = form.querySelector('button[type="submit"]');
+  const title = dialog.querySelector("#income-privacy-title");
   let request = 0;
+  let pendingSetting = null;
 
   function closeDialog() {
     request += 1;
     passwordInput.value = "";
     errorElement.hidden = true;
     submitButton.disabled = false;
+    pendingSetting = null;
     if (dialog.open) dialog.close();
+  }
+
+  function openDialog(setting = null) {
+    pendingSetting = setting;
+    title.textContent = setting ? "Authenticate to change income privacy" : "Authenticate to view sensitive income data";
+    if (!dialog.open) dialog.showModal();
+    passwordInput.focus();
   }
 
   onIncomeVisibilityChange((visible) => {
@@ -44,15 +57,17 @@ export function initializeIncomePrivacy() {
     errorElement.hidden = true;
     submitButton.disabled = true;
     try {
-      await unlockIncome(async (value) => {
+      const verify = async (value) => {
         await verifyCurrentUserPassword(value);
         if (request !== currentRequest) throw new Error("Verification was cancelled.");
-      }, password);
+      };
+      if (pendingSetting) await setIncomePrivacySetting(pendingSetting, false, verify, password);
+      else await unlockIncome(verify, password);
       if (request === currentRequest) closeDialog();
     } catch (error) {
       if (request !== currentRequest) return;
       console.error("Income authentication failed:", error);
-      errorElement.textContent = "Could not verify your password. Please try again.";
+      errorElement.textContent = "Could not verify your password or save the setting. Please try again.";
       errorElement.hidden = false;
       submitButton.disabled = false;
       passwordInput.focus();
@@ -66,10 +81,26 @@ export function initializeIncomePrivacy() {
       lockIncome();
       return;
     }
-    if (!dialog.open) {
-      dialog.showModal();
-      passwordInput.focus();
+    if (!getIncomePrivacySettings().requireAuthentication) revealIncome();
+    else if (!dialog.open) openDialog();
+  });
+  document.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-income-setting]");
+    if (!input) return;
+    const name = input.dataset.incomeSetting;
+    const enabled = input.checked;
+    const errorElement = input.closest(".privacy-settings-panel").querySelector("[data-income-setting-error]");
+    errorElement.hidden = true;
+    input.checked = getIncomePrivacySettings()[name];
+    if (!enabled) {
+      if (!dialog.open) openDialog(name);
+      return;
     }
+    setIncomePrivacySetting(name, true).catch((error) => {
+      console.error("Could not save income privacy settings:", error);
+      errorElement.textContent = "Could not save privacy settings. Check browser storage and try again.";
+      errorElement.hidden = false;
+    });
   });
   window.addEventListener("pagehide", () => {
     closeDialog();

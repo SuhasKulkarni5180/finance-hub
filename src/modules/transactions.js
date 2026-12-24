@@ -610,7 +610,7 @@ export function renderTransactions({ data, demo }) {
         <div class="demo-quick-amount"><strong>${preciseMoney(transaction.amount)}</strong><button type="button" class="link-button" data-demo-quick-delete="${escapeHtml(transaction.id)}" aria-label="Delete sample ${escapeHtml(transaction.description)} transaction">Delete</button></div>
       </li>`).join("")}</ul>
     </section>` : "";
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Upload statements in your private workspace to review and categorize transactions." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Upload statements in your private workspace to review and categorize transactions." })}
       ${quickList}
       <section class="card"><h2>Sample transaction features</h2><p class="subheading">This feature overview is read-only. Sign in to upload a supported bank statement or add real transactions. Statement files are processed on this device and aren't stored.</p>
         <div class="demo-feature-grid">
@@ -633,11 +633,11 @@ export function renderTransactions({ data, demo }) {
 
   transactionWorkspaceData = data;
   if (data.transactionsAvailable === false) {
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Statement imports require the Finance Hub database migrations." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Statement imports require the Finance Hub database migrations." })}
       <section class="card"><h2>Finish database setup</h2><p class="subheading">Your other financial data is available, but statement imports are disabled until Supabase creates the bank transactions table. In the repository terminal, run <code>npm run supabase:push</code>, then reload this page.</p></section>`;
   }
   if (data.transactionClassificationsAvailable === false) {
-    return `${pageHeading({ eyebrow: "Monthly spending", title: "Activity", description: "Transaction classification is being upgraded." })}
+    return `${pageHeading({ eyebrow: "Monthly spending", title: "Expenses", description: "Transaction classification is being upgraded." })}
       <section class="card"><h2>Finish database setup</h2><p class="subheading">Apply the latest Supabase migrations to enable Expense, Protection, Investment, EMI Transaction, and Irrelevant classifications. In the repository terminal, run <code>npm run supabase:push</code>, then reload this page.</p></section>`;
   }
 
@@ -707,8 +707,8 @@ export function renderTransactions({ data, demo }) {
     ${renderUploadForm(data.accounts || [])}
     <div class="activity-header">
       <div>
-        <p class="eyebrow">Monthly activity</p>
-        <h1>Activity</h1>
+        <p class="eyebrow">Monthly transactions</p>
+        <h1>Expenses</h1>
       </div>
       <div class="month-selector-wrapper">
         ${monthPicker}
@@ -804,7 +804,6 @@ export function renderTransactions({ data, demo }) {
         <div class="sidebar-card upload-card">
           <div class="upload-icon">📤</div>
           <h3>Upload bank statement</h3>
-          <p>Get better insights & auto-categorise transactions.</p>
           <button type="button" data-action="open-upload" class="sidebar-action">›</button>
         </div>
 
@@ -945,7 +944,7 @@ export function renderStatementPreview({
       <td>${isCredit ? sensitiveIncome(row.description) : escapeHtml(row.description)}${row.reference ? `<span class="table-secondary">${isCredit ? sensitiveIncome(row.reference) : escapeHtml(row.reference)}</span>` : ""}</td>
       <td>${row.direction === "debit" ? "Debit" : "Credit"}</td>
       <td>${isCredit ? sensitiveIncome(money(row.amount), "₹ ••••••") : money(row.amount)}</td>
-      <td>${isCredit ? `<div data-income-revealed>${classificationControls}</div>` : classificationControls}${isCreditBill(row) ? '<span class="table-secondary">Credit-card bill detected. Default: Irrelevant, excluded from totals. After saving, use Split under Irrelevant transactions to allocate it later.</span>' : ""}</td>
+      <td>${isCredit ? `<div data-income-revealed${visibility.revealed}>${classificationControls}</div>` : classificationControls}${isCreditBill(row) ? '<span class="table-secondary">Credit-card bill detected. Default: Irrelevant, excluded from totals. After saving, use Split under Irrelevant transactions to allocate it later.</span>' : ""}</td>
     </tr>`;
   });
   return `<form class="statement-preview-form" id="statement-preview-form">

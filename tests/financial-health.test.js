@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { calculateFinancialHealth, netWorthChange } from "../src/models/financial-health.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
 import { renderFinancialHealth, renderFinancialHealthPage, renderCompactHealthCard, getHealthStatus } from "../src/modules/financial-health.js";
-import { renderAIInsights } from "../src/modules/ai-insights.js";
 import { lockIncome } from "../src/lib/income-privacy.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 
@@ -34,14 +33,6 @@ test("financial health page shows the current calculated score and the existing 
   const html = renderFinancialHealthPage({ demo: false, data });
   assert.match(html, new RegExp(`${health.score} / 100`));
   assert.match(html, /Overall score: 100 points/);
-});
-
-test("insights shows the existing calculated health score instead of claiming no score exists", () => {
-  const data = workspace();
-  const health = calculateFinancialHealth(data);
-  const html = renderAIInsights({ demo: false, data: { ...data, cashflow: data.cashflow || [], holdings: data.holdings || [] } });
-  assert.match(html, new RegExp(`${health.score} / 100`));
-  assert.doesNotMatch(html, /No score is generated/);
 });
 
 test("component colours use the percentage of each component's maximum", () => {

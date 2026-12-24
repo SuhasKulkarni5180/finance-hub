@@ -1,7 +1,7 @@
 import { escapeHtml, icons } from "./components/finance-ui.js";
 import { renderAIInsights } from "./modules/ai-insights.js";
 import { renderDashboard } from "./modules/dashboard.js";
-import { renderGoals, resetDemoGoals, setGoalFilter, setGoalWealthFilter } from "./modules/goals.js";
+import { listDemoGoals, renderGoals, resetDemoGoals, setGoalFilter, setGoalWealthFilter } from "./modules/goals.js";
 import { renderInvestments } from "./modules/investments.js";
 import { renderLiabilities, resetDemoLiabilities } from "./modules/liabilities.js";
 import { renderProtection, resetDemoPolicies } from "./modules/protection.js";
@@ -9,8 +9,8 @@ import { renderRetirement } from "./modules/retirement.js";
 import { renderTransactions } from "./modules/transactions.js";
 import { renderWealth } from "./modules/wealth.js";
 import { renderFinancialHealthPage } from "./modules/financial-health.js";
-import { applyDemoAction, deleteDemoQuickTransaction, getDemoActionsState, renderDemoActions, renderDemoPassbookForm, renderDemoRecordForm, renderDemoSplitRow, resetDemoActions, saveDemoSplit, updateDemoClassification, updateDemoPassbook, updateDemoQuickMatch, updateDemoRecord } from "./modules/demo-actions.js";
 import { resetDemoInvestments } from "./modules/demo-investments.js";
+import { resetDemoQuickTransactions } from "./modules/demo-quick-transactions.js";
 import { renderAbout, renderGlobalDisclaimer, renderInstallGuide, renderOnboarding, renderSettings } from "./modules/application-info.js";
 import { installAction, promptForInstall } from "./lib/install.js";
 import { completeOnboarding } from "./services/finance.js";
@@ -55,8 +55,7 @@ export function getWorkspaceData() {
 }
 
 export function getQuickAddContext() {
-  const demoGoal = demoMode ? getDemoActionsState().goal : null;
-  return { demo: demoMode, goals: demoMode ? (demoGoal ? [{ id: "sample-goal", name: demoGoal.name, status: "active" }] : []) : workspaceData?.goals || [], available: Boolean(workspaceData?.quickTransactionsAvailable) };
+  return { demo: demoMode, goals: demoMode ? listDemoGoals() : workspaceData?.goals || [], available: Boolean(workspaceData?.quickTransactionsAvailable) };
 }
 
 function navigation() {
@@ -113,9 +112,14 @@ function renderShell() {
       <button class="quick-add-fab" type="button" data-quick-add aria-label="Quick Add Transaction">+</button>
       <nav class="mobile-nav" aria-label="Main navigation">${mobileNavigation()}</nav>
       <dialog class="finance-dialog" id="quick-add-dialog"></dialog>
-      ${demoMode ? '<dialog class="finance-dialog" id="demo-split-dialog"></dialog>' : ""}
     </div>`;
   updateInstallBanner();
+}
+
+function selectGoalStatus(value) {
+  setGoalFilter(value);
+  renderShell();
+  document.querySelector('.goal-status-tabs [role="tab"][aria-selected="true"]')?.focus();
 }
 
 function privateLoadingPage() {
@@ -170,7 +174,7 @@ function renderPage() {
     install: renderInstallGuide,
     "health-guide": () => renderFinancialHealthPage({ demo: true })
   };
-  return content[activePage]() + renderDemoActions(activePage);
+  return content[activePage]();
 }
 
 export function showToast(message) {
@@ -182,7 +186,7 @@ export function showToast(message) {
 }
 
 export function showWelcome() {
-  resetDemoActions();
+  resetDemoQuickTransactions();
   resetDemoGoals();
   resetDemoLiabilities();
   resetDemoPolicies();
@@ -251,7 +255,7 @@ export function showDemoShell() {
   onboardingBusy = false;
   onboardingPrivacyOpen = false;
   if (!demoMode) {
-    resetDemoActions();
+    resetDemoQuickTransactions();
     resetDemoGoals();
     resetDemoLiabilities();
     resetDemoPolicies();
@@ -267,7 +271,7 @@ export function showDemoShell() {
 
 export function showAuthenticatedShell(user, data = null, status = {}) {
   if (demoMode) {
-    resetDemoActions();
+    resetDemoQuickTransactions();
     resetDemoGoals();
     resetDemoLiabilities();
     resetDemoPolicies();
@@ -286,89 +290,6 @@ export function showAuthenticatedShell(user, data = null, status = {}) {
 }
 
 document.addEventListener("click", (event) => {
-  const demoQuickDelete = event.target.closest("[data-demo-quick-delete]");
-  if (demoMode && demoQuickDelete) {
-    try {
-      deleteDemoQuickTransaction(demoQuickDelete.dataset.demoQuickDelete);
-      renderShell();
-      showToast("Sample transaction deleted.");
-    } catch (error) {
-      showToast(error.message);
-    }
-    return;
-  }
-  const demoMatch = event.target.closest("[data-demo-match], [data-demo-unlink]");
-  if (demoMode && demoMatch) {
-    try {
-      const unlink = demoMatch.hasAttribute("data-demo-unlink");
-      updateDemoQuickMatch(unlink ? demoMatch.dataset.demoUnlink : demoMatch.dataset.demoMatch, demoMatch.dataset.statementId, unlink);
-      renderShell();
-      showToast(unlink ? "Sample transactions unlinked." : "Sample match confirmed.");
-    } catch (error) {
-      showToast(error.message);
-    }
-    return;
-  }
-  const demoAction = event.target.closest("[data-demo-action]");
-  if (demoMode && demoAction) {
-    try {
-      const message = applyDemoAction(demoAction.dataset.demoAction);
-      renderShell();
-      showToast(message);
-    } catch (error) {
-      showToast(error.message);
-    }
-    return;
-  }
-  if (demoMode && event.target.closest("[data-demo-split-open]")) {
-    const dialog = document.querySelector("#demo-split-dialog");
-    const allocations = getDemoActionsState().allocations;
-    dialog.innerHTML = `<form id="demo-split-form" class="finance-dialog-form">
-      <div class="finance-dialog-header"><h2>Split sample ₹9,030 bill</h2></div>
-      <p class="subheading">Sample only. Allocate at least the displayed payment amount. Add a sample loan or deposits on their pages to choose them here.</p>
-      <div data-demo-split-rows>${(allocations.length ? allocations : [{}]).map(renderDemoSplitRow).join("")}</div>
-      <button class="secondary-button" type="button" data-demo-split-add>Add allocation</button>
-      <p class="finance-dialog-error" role="alert" hidden></p>
-      <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-demo-split-close>Cancel</button><button class="primary-button" type="submit">Save sample split</button></div>
-    </form>`;
-    dialog.showModal();
-    return;
-  }
-  const demoEdit = event.target.closest("[data-demo-record-edit]");
-  if (demoMode && demoEdit) {
-    try {
-      const dialog = document.querySelector("#demo-split-dialog");
-      dialog.innerHTML = renderDemoRecordForm(demoEdit.dataset.demoRecordEdit);
-      dialog.showModal();
-    } catch (error) {
-      showToast(error.message);
-    }
-    return;
-  }
-  if (demoMode && event.target.closest("[data-demo-passbook-open]")) {
-    try {
-      const dialog = document.querySelector("#demo-split-dialog");
-      dialog.innerHTML = renderDemoPassbookForm();
-      dialog.showModal();
-    } catch (error) {
-      showToast(error.message);
-    }
-    return;
-  }
-  if (demoMode && event.target.closest("#demo-split-dialog")) {
-    const dialog = document.querySelector("#demo-split-dialog");
-    if (event.target.closest("[data-demo-split-close], [data-demo-record-close]")) dialog.close();
-    else if (event.target.closest("[data-demo-split-add]")) {
-      const rows = dialog.querySelector("[data-demo-split-rows]");
-      if (rows.children.length >= 50) showToast("A bill can have at most 50 allocations.");
-      else rows.insertAdjacentHTML("beforeend", renderDemoSplitRow());
-    } else if (event.target.closest("[data-demo-split-remove]")) {
-      const row = event.target.closest("[data-demo-split-row]");
-      if (dialog.querySelectorAll("[data-demo-split-row]").length > 1) row.remove();
-      else showToast("Keep at least one allocation.");
-    }
-    return;
-  }
   const pageButton = event.target.closest("[data-page]");
   if (pageButton) {
     if (onboardingRequired()) {
@@ -450,6 +371,8 @@ document.addEventListener("click", (event) => {
     }
   } else if (action === "disconnect-zerodha") {
     if (!demoMode) document.dispatchEvent(new CustomEvent("financehub:zerodha-disconnect"));
+  } else if (action === "filter-goals") {
+    selectGoalStatus(actionButton.dataset.goalFilter);
   } else if (action === "add-goal") {
     document.dispatchEvent(new CustomEvent("financehub:goal-wizard", {
       detail: { demo: demoMode }
@@ -492,55 +415,26 @@ document.addEventListener("click", (event) => {
   }
 });
 
-document.addEventListener("submit", (event) => {
-  if (!demoMode || !["demo-split-form", "demo-record-form", "demo-passbook-form"].includes(event.target.id)) return;
+document.addEventListener("keydown", (event) => {
+  const tab = event.target instanceof Element ? event.target.closest('.goal-status-tabs [role="tab"]') : null;
+  if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = [...tab.parentElement.querySelectorAll('[role="tab"]')];
+  const index = tabs.indexOf(tab);
+  const next = event.key === "Home" ? 0
+    : event.key === "End" ? tabs.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
   event.preventDefault();
-  const form = event.target;
-  const errorElement = form.querySelector(".finance-dialog-error");
-  try {
-    if (form.id === "demo-record-form") {
-      updateDemoRecord(form.dataset.kind, Object.fromEntries(new FormData(form)));
-    } else if (form.id === "demo-passbook-form") {
-      updateDemoPassbook(form.elements.balance.value);
-    } else {
-      const allocations = [...form.querySelectorAll("[data-demo-split-row]")].map((row) => {
-        const [kind, target] = row.querySelector('[name="choice"]').value.split(":");
-        return { kind, target, amount: row.querySelector('[name="amount"]').value };
-      });
-      saveDemoSplit(allocations);
-    }
-    form.closest("dialog").close();
-    renderShell();
-    showToast("Sample changes saved for this demo session.");
-  } catch (error) {
-    errorElement.textContent = error.message;
-    errorElement.hidden = false;
-  }
+  selectGoalStatus(tabs[next].dataset.goalFilter);
 });
 
 document.addEventListener("financehub:install-change", updateInstallBanner);
 document.addEventListener("financehub:demo-refresh", () => { if (demoMode) renderShell(); });
 document.addEventListener("change", (event) => {
-  if (event.target.id === "goals-filter") {
-    setGoalFilter(event.target.value);
-    renderShell();
-    document.querySelector("#goals-filter")?.focus();
-    return;
-  }
   if (event.target.id === "goal-wealth-filter") {
     setGoalWealthFilter(event.target.value);
     renderShell();
     document.querySelector("#goal-wealth-filter")?.focus();
     return;
-  }
-  if (!demoMode || !event.target.matches("[data-demo-category]")) return;
-  try {
-    updateDemoClassification(event.target.dataset.demoCategory, event.target.value);
-    renderShell();
-    showToast("Sample category updated.");
-  } catch (error) {
-    renderShell();
-    showToast(error.message);
   }
 });
 

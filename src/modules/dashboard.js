@@ -1,11 +1,10 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { calculateNetWorth, summarizeProtectionPolicies } from "../models/finance.js";
+import { calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
 import { renderFinancialHealth, renderCompactHealthCard } from "./financial-health.js";
 import { formatGoalName } from "../lib/name-formatting.js";
-import { renderDemoGuide } from "./demo-guide.js";
 
 const demoGoals = [
   { name: "Dream home", saved: 1840000, target: 3500000, date: "2030", icon: "🏡" },
@@ -43,6 +42,7 @@ function renderDemoDashboard() {
     action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
   })}
     
+      <h2 class="overview-section-label">Financial position</h2>
       <div class="metrics-grid">
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.card}</div>
@@ -60,6 +60,7 @@ function renderDemoDashboard() {
           <div class="metric-box-icon-wrapper">${icons.investments}</div>
           <div class="metric-box-label">Assets</div>
           <div class="metric-box-value positive-text">₹10,00,000</div>
+          <div class="metric-caption">Includes Emergency Fund; excludes retirement</div>
           <details class="overview-breakdown">
             <summary>View breakdown</summary>
             ${overviewRow("Savings & Bank Balances", 500000)}
@@ -69,7 +70,15 @@ function renderDemoDashboard() {
             <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
           </details>
         </div>
-        
+        ${overviewMetric("Liabilities", 100000, icons.liabilities, "Outstanding loan principal", "negative-text")}
+        ${overviewMetric("Emergency Fund", 150000, icons.cash, "Included in Assets; excludes EPF / NPS")}
+        ${overviewMetric("Retirement Fund", 350000, icons.retirement, "EPF / NPS accounts")}
+      </div>
+
+      <h2 class="overview-section-label">Protection &amp; cash flow</h2>
+      <div class="metrics-grid">
+        ${overviewMetric("Health Cover", 500000, icons.protection, "Health insurance policies")}
+        ${overviewMetric("Life Cover", 1000000, icons.protection, "Term insurance policies")}
         <div class="metric-box">
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.cash}</div>
@@ -200,7 +209,7 @@ function renderDemoDashboard() {
       </div>
     </section>
     </div>
-    ${renderDemoGuide()}</div>`;
+    </div>`;
 }
 
 export function renderWealthAllocation(allocation) {
@@ -228,6 +237,15 @@ function overviewRow(label, amount, tone = "") {
   return `<div class="overview-breakdown-row"><span>${escapeHtml(label)}</span><strong class="${tone}">${formatted}</strong></div>`;
 }
 
+function overviewMetric(label, amount, icon, caption, tone = "positive-text") {
+  return `<div class="metric-box">
+    <div class="metric-box-icon-wrapper">${icon}</div>
+    <div class="metric-box-label">${escapeHtml(label)}</div>
+    <div class="metric-box-value ${tone}">${preciseMoney(amount)}</div>
+    <div class="metric-caption">${escapeHtml(caption)}</div>
+  </div>`;
+}
+
 function renderPrivateDashboard(data) {
   const {
     accounts = [],
@@ -236,9 +254,14 @@ function renderPrivateDashboard(data) {
     retirementAccounts = [],
     cashflow = [],
     liabilities = [],
+    protectionPolicies = [],
     goalAssetValues = []
   } = data;
   const netWorth = calculateNetWorth({ accounts, holdings, retirementAccounts, liabilities });
+  const protection = summarizeProtectionPolicies(protectionPolicies);
+  const termCover = summarizeProtectionPolicies(protectionPolicies.filter((policy) => (
+    isTermInsuranceType(getPolicyInsuranceType(policy))
+  ))).totalLifeCoverage;
   const activeGoals = goals.filter(isActivePlanningGoal);
   const retirementFund = Math.round(retirementAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0) * 100) / 100;
   const assets = Math.round((netWorth.totalAssets - retirementFund) * 100) / 100;
@@ -301,6 +324,7 @@ function renderPrivateDashboard(data) {
     action: `<button class="month-selector">${icons.calendar}<span>December 2026</span></button>`
   })}
     
+      <h2 class="overview-section-label">Financial position</h2>
       <div class="metrics-grid">
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.card}</div>
@@ -318,6 +342,7 @@ function renderPrivateDashboard(data) {
           <div class="metric-box-icon-wrapper">${icons.investments}</div>
           <div class="metric-box-label">Assets</div>
           <div class="metric-box-value positive-text">${preciseMoney(assets)}</div>
+          <div class="metric-caption">Includes Emergency Fund; excludes retirement</div>
           <details class="overview-breakdown">
             <summary>View breakdown</summary>
             ${savingsAccounts.length ? overviewRow("Savings & Bank Balances", savings) : ""}
@@ -327,7 +352,15 @@ function renderPrivateDashboard(data) {
             <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
           </details>
         </div>
-        
+        ${overviewMetric("Liabilities", netWorth.totalLiabilities, icons.liabilities, "Outstanding loan principal", netWorth.totalLiabilities > 0 ? "negative-text" : "")}
+        ${overviewMetric("Emergency Fund", emergencyFund, icons.cash, "Included in Assets; excludes EPF / NPS")}
+        ${overviewMetric("Retirement Fund", retirementFund, icons.retirement, "EPF / NPS accounts")}
+      </div>
+
+      <h2 class="overview-section-label">Protection &amp; cash flow</h2>
+      <div class="metrics-grid">
+        ${overviewMetric("Health Cover", protection.totalHealthCoverage, icons.protection, "Health insurance policies")}
+        ${overviewMetric("Life Cover", termCover, icons.protection, "Term insurance policies")}
         <div class="metric-box">
           <div class="metric-box-top-row">
             <div class="metric-box-icon-wrapper">${icons.cash}</div>

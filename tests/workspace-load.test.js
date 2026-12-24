@@ -2,6 +2,39 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
 
+test("demo pages omit the sample action lab while retaining Quick Add", async () => {
+  const globals = ["document", "window", "sessionStorage"];
+  const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const listeners = {};
+  const app = { innerHTML: "" };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    readyState: "loading",
+    addEventListener(name, callback) { listeners[name] = callback; },
+    querySelector(selector) { return selector === "#app" ? app : null; }
+  } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { scrollTo() {} } });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { setItem() {}, removeItem() {} } });
+  try {
+    const { showDemoShell, showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
+    showDemoShell();
+    for (const page of ["overview", "expenses", "wealth", "goals", "health-guide", "protection", "insights", "settings", "about", "install"]) {
+      listeners.click({ target: { closest(selector) { return selector === "[data-page]" ? { dataset: { page } } : null; } } });
+      assert.doesNotMatch(app.innerHTML, /demo-action-lab|Try sample actions/);
+      assert.match(app.innerHTML, /data-quick-add/);
+    }
+    showAuthenticatedShell({ id: "owner", email: "sample@example.invalid" }, null, { loading: true });
+    assert.match(app.innerHTML, /data-quick-add/);
+  } finally {
+    await server.close();
+    for (const name of globals) {
+      const original = originals.get(name);
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    }
+  }
+});
+
 test("view split navigates to the matching original payment without opening the editor", async () => {
   const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });

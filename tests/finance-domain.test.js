@@ -46,10 +46,14 @@ test("overview orders summary cards before health, wealth, goals, and review", (
   for (const demo of [false, true]) {
     const html = renderDashboard({ demo, data: {} });
     const labels = [
-      "Net Worth", "Assets", "Income", "Monthly Outflows", "Pending Amount",
-      "Financial Health Score", "Planned vs Uncommitted Wealth", "Goal Progress", "Review Queue"
+      "Net Worth", "Assets", "Liabilities", "Emergency Fund", "Retirement Fund",
+      "Health Cover", "Life Cover", "Income", "Monthly Outflows", "Pending Amount"
     ];
-    const positions = labels.map((label) => html.indexOf(`>${label}<`));
+    const positions = [
+      ...labels.map((label) => html.indexOf(`class="metric-box-label">${label}<`)),
+      ...["Financial Health Score", "Planned vs Uncommitted Wealth", "Goal Progress", "Review Queue"]
+        .map((label) => html.indexOf(`>${label}<`))
+    ];
     assert.ok(positions.every((position) => position >= 0));
     assert.ok(positions.every((position, index) => index === 0 || position > positions[index - 1]));
   }
@@ -78,6 +82,14 @@ test("overview breakdown reconciles shared goal allocations and includes emergen
     holdings: [{ id: "fund", quantity: 1, current_price: 200.01 }],
     retirementAccounts: [{ id: "retirement", balance: 300 }],
     liabilities: [{ outstanding_principal: 100 }],
+    protectionPolicies: [
+      { category: "health_insurance", coverage_amount: 10000 },
+      { category: "health_insurance", insurance_type: "corporate_health_insurance", coverage_amount: 23000.25 },
+      { category: "term_insurance", coverage_amount: 9000.5 },
+      { category: "life_insurance", insurance_type: "corporate_term_insurance", coverage_amount: 3000 },
+      { category: "life_insurance", coverage_amount: 999999 },
+      { category: "car_insurance", coverage_amount: 999999 }
+    ],
     goalAssetValues: [bank, fund, deposit, retirement],
     goals
   };
@@ -94,6 +106,11 @@ test("overview breakdown reconciles shared goal allocations and includes emergen
   assert.match(html, /Retirement Fund<\/span><strong class="positive-text">₹300/);
   assert.match(html, /Outstanding Liabilities<\/span><strong class="negative-text">−₹100/);
   assert.match(html, /Emergency Fund \(included in other categories\)<\/span><strong class="">₹250/);
+  assert.match(html, /metric-box-label">Liabilities<\/div>\s*<div class="metric-box-value negative-text">₹100/);
+  assert.match(html, /metric-box-label">Emergency Fund<\/div>\s*<div class="metric-box-value positive-text">₹250/);
+  assert.match(html, /metric-box-label">Retirement Fund<\/div>\s*<div class="metric-box-value positive-text">₹300/);
+  assert.match(html, /metric-box-label">Health Cover<\/div>\s*<div class="metric-box-value positive-text">₹33,000\.25/);
+  assert.match(html, /metric-box-label">Life Cover<\/div>\s*<div class="metric-box-value positive-text">₹12,000\.50/);
   assert.match(html, /Total goal-eligible wealth<\/span>\s*<strong>₹1,700\.02/);
   assert.match(html, /&lt;Future&gt;<\/span><strong class="">₹500\.01/);
   assert.match(html, /Not allocated to any goal<\/span><strong class="positive-text">₹700/);
@@ -195,22 +212,13 @@ test("monthly expense cards break down recorded loan, investment and protection 
   assert.match(card(renderTransactions({ data }), "Loan payments"), /&lt;Home loan&gt;<\/span><b>₹1,050\.25<\/b>/);
 });
 
-test("demo overview offers a captioned walkthrough and sample feature links only in demo mode", async () => {
+test("overview omits the removed demo guide", () => {
   const demo = renderDashboard({ demo: true });
   const privatePage = renderDashboard({ demo: false, data: {} });
-  assert.match(demo, /narrated walkthrough with captions/);
-  assert.match(demo, /<video\b[^>]*controls/);
-  assert.match(demo, /src="demo\/finance-hub-tour\.webm\?v=2"/);
-  assert.match(demo, /kind="captions"[^>]*src="demo\/finance-hub-captions\.vtt\?v=2"/);
-  assert.match(demo, /Read the video transcript/);
-  for (const page of ["expenses", "liabilities", "investments", "goals", "protection", "retirement", "insights", "health-guide"]) {
-    assert.match(demo, new RegExp(`class="link-button" type="button" data-page="${page}"`));
+  for (const page of [demo, privatePage]) {
+    assert.match(page, /Financial position/);
+    assert.doesNotMatch(page, /demo-guide-title|finance-hub-tour\.webm|Read the video transcript/);
   }
-  assert.doesNotMatch(privatePage, /demo-guide-title|finance-hub-tour\.webm/);
-  const video = await readFile(new URL("../public/demo/finance-hub-tour.webm", import.meta.url));
-  const captions = await readFile(new URL("../public/demo/finance-hub-captions.vtt", import.meta.url), "utf8");
-  assert.equal(video.subarray(0, 4).toString("hex"), "1a45dfa3");
-  assert.equal((captions.match(/ --> /g) || []).length, 9);
 });
 
 test("demo retirement shows an illustrative EPF account without upload or edit controls", () => {

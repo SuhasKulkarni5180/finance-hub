@@ -3,7 +3,7 @@ import { escapeHtml } from "../components/finance-ui.js";
 import { localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
 import { isIncomeVisible } from "../lib/income-privacy.js";
 import { changeQuickStatementLink, deleteQuickTransaction, saveQuickTransaction } from "../services/transactions.js";
-import { saveDemoQuickTransaction } from "../modules/demo-actions.js";
+import { deleteDemoQuickTransaction, saveDemoQuickTransaction } from "../modules/demo-quick-transactions.js";
 import { isGoalAchieved } from "../models/goals.js";
 
 function options(items) {
@@ -20,7 +20,7 @@ function openQuickAdd() {
     .map((goal) => `<option value="${escapeHtml(goal.id)}"${isGoalAchieved(goal) ? ' class="goal-muted-label"' : ""}>${escapeHtml(goal.name)}${isGoalAchieved(goal) ? " · Achieved" : ""}</option>`).join("");
   dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
     <div class="finance-dialog-header"><h2>Quick Add Transaction</h2></div>
-    <p class="statement-upload-note">${demo ? "Sample data only. This entry stays in the action lab and is discarded when you exit or reload. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
+    <p class="statement-upload-note">${demo ? "Sample data only. View entries on Activity; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
     <div class="finance-form-grid">
       <label class="form-field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required autofocus></label>
       <label class="form-field"><span>Transaction date</span><input name="transaction_date" type="date" value="${localDate()}" required></label>
@@ -62,6 +62,18 @@ function updateFields(form, resetCategory = false) {
 export function initializeQuickAddRoutes() {
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-quick-add]")) return openQuickAdd();
+    const demoDelete = event.target.closest("[data-demo-quick-delete]");
+    if (demoDelete && getQuickAddContext().demo) {
+      if (!window.confirm("Delete this sample transaction?")) return;
+      try {
+        deleteDemoQuickTransaction(demoDelete.dataset.demoQuickDelete);
+        document.dispatchEvent(new CustomEvent("financehub:demo-refresh"));
+        showToast("Sample transaction deleted.");
+      } catch (error) {
+        showToast(error.message);
+      }
+      return;
+    }
     const matchButton = event.target.closest("[data-quick-match], [data-quick-unlink]");
     if (matchButton) {
       if (matchButton.closest("[data-income-transaction]") && !isIncomeVisible()) {
@@ -174,11 +186,14 @@ export function initializeQuickAddRoutes() {
         note: fields.note.value, budget_month: budgetMonth
       };
       if (demo) saveDemoQuickTransaction(input);
-      else await saveQuickTransaction(input, owner);
+      else {
+        if (!owner) throw new Error("Sign in to save a quick transaction.");
+        await saveQuickTransaction(input, owner);
+      }
       form.closest("dialog").close();
       if (demo && getQuickAddContext().demo) {
         document.dispatchEvent(new CustomEvent("financehub:demo-refresh"));
-        showToast("Sample transaction saved in the action lab.");
+        showToast("Sample transaction saved. View it on Activity.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
         const activePage = getActivePage();
         if (activePage === "expenses") {

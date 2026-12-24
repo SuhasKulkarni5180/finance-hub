@@ -17,7 +17,7 @@ function policyDialog() {
 function openPolicyDialog(policy = null) {
   const dialog = policyDialog();
   if (!dialog) {
-    showToast("Editing policies is not available in the sample action lab.");
+    showToast("The policy editor is unavailable on this page.");
     return;
   }
   dialog.innerHTML = renderProtectionPolicyDialog(policy);

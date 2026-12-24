@@ -24,6 +24,7 @@ import { getFinancialGoal, renderGoals, resetDemoGoals, saveDemoGoal } from "../
 import { renderLiabilities, renderLiabilityDialog } from "../src/modules/liabilities.js";
 import { renderProtection, renderProtectionPolicyDialog } from "../src/modules/protection.js";
 import { renderRetirement } from "../src/modules/retirement.js";
+import { renderSettings } from "../src/modules/application-info.js";
 import {
   getTransactionClassification,
   renderStatementImportResult,
@@ -42,6 +43,16 @@ import { lockIncome } from "../src/lib/income-privacy.js";
 import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 import { calculateOverviewAllocationDetails, validateGoalDates } from "../src/models/goals.js";
+
+test("settings exposes bank account controls without exposing them in demo mode", () => {
+  const account = { id: "bank-1", name: "Legacy <bank>", account_type: "bank", balance_type: "asset", balance: 100 };
+  const html = renderSettings({ demo: false, data: { accounts: [account] } });
+  assert.match(html, /data-action="edit-bank-account" data-account-id="bank-1"/);
+  assert.match(html, /data-action="delete-bank-account" data-account-id="bank-1"/);
+  assert.match(html, /Legacy &lt;bank&gt;/);
+  const demo = renderSettings({ demo: true, data: { accounts: [account] } });
+  assert.doesNotMatch(demo, /data-action="(?:edit|delete)-bank-account"/);
+});
 
 test("goal dates are optional, editable and shown without inventing legacy start dates", () => {
   resetDemoGoals();
@@ -1095,6 +1106,25 @@ test("investments groups cash and market assets without retirement accounts", ()
   assert.doesNotMatch(html, />Retirement<\/h3>|EPF|NPS/);
   assert.equal((html.match(/class="investment-asset-class"/g) || []).length, 2);
   assert.match(html, /Investment assets<\/span><strong>₹66,220<\/strong><small>4 tracked assets/);
+});
+
+test("broker totals include synced holdings but not manually entered investments", () => {
+  const html = renderInvestments({ demo: false, data: {
+    accounts: [], retirementAccounts: [], goalAssetValues: [], goals: [],
+    holdings: [
+      { id: "manual", name: "Manual fund", symbol: "MANUAL", holding_type: "mutual_fund",
+        quantity: 2, average_price: 10, current_price: 20, source: "manual" },
+      { id: "synced", name: "Synced stock", symbol: "SYNC", holding_type: "equity",
+        quantity: 3, average_price: 10, current_price: 20, source: "zerodha" },
+      { id: "coin", name: "Coin fund", symbol: "COIN", holding_type: "mutual_fund",
+        quantity: 1, average_price: 10, current_price: 30, source: "zerodha_coin" }
+    ]
+  } });
+  assert.match(html, /Investment assets<\/span><strong>₹130<\/strong>/);
+  assert.match(html, /Broker holdings<\/span><strong>₹90<\/strong><small>2 funds and stocks/);
+  assert.match(html, /Manual Fund/i);
+  assert.match(html, /SYNC/);
+  assert.match(html, /COIN/);
 });
 
 test("finance sections expose create forms and goal-aware investment entry", () => {

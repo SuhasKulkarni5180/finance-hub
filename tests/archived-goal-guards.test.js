@@ -38,7 +38,7 @@ test("archived goals are excluded from investment choices and linked assets are 
 
 test("archived goal assets remain muted in broker holdings and retirement", () => {
   const holding = { id: "holding", name: "Synthetic fund", symbol: "SYN", holding_type: "mutual_fund",
-    quantity: 1, average_price: 10, current_price: 15 };
+    quantity: 1, average_price: 10, current_price: 15, source: "zerodha" };
   const retirement = { id: "retirement", name: "Synthetic EPF", account_type: "epf", balance: 100, monthly_contribution: 10 };
   const goal = { id: "goal", name: "Archived goal", status: "archived", target_amount: 100, current_amount: 100,
     linked_assets: [
@@ -81,8 +81,8 @@ test("investment asset total excludes muted assets and restores them on unarchiv
   };
   let html = renderInvestments({ demo: false, data });
   assert.match(html, /Investment assets<\/span><strong>₹50<\/strong><small>1 included asset · archived excluded/);
-  assert.match(html, /Broker holdings<\/span><strong>₹40<\/strong>/);
-  assert.equal((html.match(/class="archived-goal-investment"/g) || []).length, 3);
+  assert.match(html, /Broker holdings<\/span><strong>₹0<\/strong>/);
+  assert.equal((html.match(/class="archived-goal-investment"/g) || []).length, 2);
 
   data.goalAssetValues.push({ id: "other-asset", financial_account_id: "unassigned" });
   data.goals[1].linked_assets.push({ id: "other-asset", financial_account_id: "unassigned", allocation_percent: 100 });

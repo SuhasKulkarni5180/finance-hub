@@ -19,6 +19,7 @@ const pages = [
   { id: "overview", label: "Overview" },
   { id: "expenses", label: "Activity" },
   { id: "wealth", label: "Wealth" },
+  { id: "investments", label: "Investments" },
   { id: "goals", label: "Goals" },
   { id: "retirement", label: "Retirement" },
   { id: "epf-passbook", label: "Upload your EPF", menuOnly: true, internal: true },
@@ -378,6 +379,8 @@ document.addEventListener("click", (event) => {
     }
   } else if (action === "disconnect-zerodha") {
     if (!demoMode) document.dispatchEvent(new CustomEvent("financehub:zerodha-disconnect"));
+  } else if (action === "sync-coin") {
+    if (!demoMode) document.dispatchEvent(new CustomEvent("financehub:coin-sync"));
   } else if (action === "filter-goals") {
     selectGoalStatus(actionButton.dataset.goalFilter);
   } else if (action === "add-goal") {

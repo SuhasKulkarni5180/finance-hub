@@ -1679,6 +1679,8 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings-grid .info-card { margin-bottom: 0; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-bank-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.settings-bank-list .link-button { min-height: 36px; }
 .settings-grid .theme-toggle { width: auto; }
 .financial-reset-actions { flex-wrap: wrap; }
 .goal-status-report .table-wrap { overflow: visible; }

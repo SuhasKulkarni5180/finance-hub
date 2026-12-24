@@ -97,10 +97,6 @@ export function renderFinancialHealthGuide(score = "") {
 
 export function renderSettings({ demo, data = {} }) {
   const accounts = (data.accounts || []).filter(isBankAssetAccount);
-  const canEdit = (account) => {
-    const match = /^(.*?) - [0-9]{4}$/.exec(account.name);
-    return match && banks.some((bank) => bank.name === match[1]);
-  };
   const bankOptions = [...banks].sort((a, b) => a.name.localeCompare(b.name))
     .map((bank) => `<option value="${escapeHtml(bank.name)}">${escapeHtml(bank.name)}</option>`).join("");
   return `${pageHeading({ eyebrow: "Your workspace", title: "Settings", description: "Manage privacy, documents and access to your workspace." })}
@@ -108,8 +104,10 @@ export function renderSettings({ demo, data = {} }) {
       <section class="card info-card"><h2>Bank accounts</h2>
         <p>Balances are entered manually. Quick Add salary increases the selected balance; other transactions do not update it automatically.</p>
         ${demo ? "<p>Bank account management is available in your private workspace.</p>" : `
-          ${accounts.length ? `<ul>${accounts.map((account) => `<li>${escapeHtml(account.name)}: ${preciseMoney(account.balance)}
-            ${canEdit(account) ? `<button class="link-button" type="button" data-action="edit-bank-account" data-account-id="${escapeHtml(account.id)}">Edit balance</button>` : ""}</li>`).join("")}</ul>` : "<p>No bank accounts added yet.</p>"}
+          ${accounts.length ? `<ul class="settings-bank-list">${accounts.map((account) => `<li><span>${escapeHtml(account.name)}: ${preciseMoney(account.balance)}</span>
+            <span class="settings-actions"><button class="link-button" type="button" data-action="edit-bank-account" data-account-id="${escapeHtml(account.id)}" aria-label="Edit ${escapeHtml(account.name)}">Edit</button>
+            <button class="link-button" type="button" data-action="delete-bank-account" data-account-id="${escapeHtml(account.id)}" aria-label="Delete ${escapeHtml(account.name)}">Delete</button></span></li>`).join("")}</ul>` : "<p>No bank accounts added yet.</p>"}
+          <p>Accounts linked to transactions, goals or document history cannot be deleted. Bank and account digits cannot be changed after statement verification or import.</p>
           <button class="secondary-button" type="button" data-action="add-bank-account">Add bank account</button>`}
       </section>
       <section class="card info-card"><h2>Privacy</h2>
@@ -138,7 +136,7 @@ export function renderSettings({ demo, data = {} }) {
         <label class="form-field"><span>Bank</span><select name="institution" required><option value="">Choose a bank</option>${bankOptions}</select></label>
         <label class="form-field"><span>Last four account digits</span><input name="suffix" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
         <label class="form-field"><span>Current balance (₹)</span><input name="balance" type="number" min="0" step="0.01" inputmode="decimal" required></label>
-        <p class="statement-upload-note">Enter the current balance, including any salary already received. Only new Quick Add salary entries increase this amount. Bank and account digits cannot be changed after creation.</p>
+        <p class="statement-upload-note">Enter the current balance, including any salary already received. Only new Quick Add salary entries increase this amount. Bank and account digits cannot be changed after statement verification or import.</p>
         <p class="finance-dialog-error" role="alert" hidden></p>
         <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-bank-account">Cancel</button><button class="primary-button" type="submit">Save account</button></div>
       </form>

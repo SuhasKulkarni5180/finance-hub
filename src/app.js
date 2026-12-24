@@ -438,6 +438,7 @@ document.addEventListener("keydown", (event) => {
 
 document.addEventListener("financehub:install-change", updateInstallBanner);
 document.addEventListener("financehub:demo-refresh", () => { if (demoMode) renderShell(); });
+document.addEventListener("financehub:refresh", () => { if (!demoMode) renderShell(); });
 document.addEventListener("change", (event) => {
   if (event.target.id === "goal-wealth-filter") {
     setGoalWealthFilter(event.target.value);

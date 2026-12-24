@@ -78,6 +78,19 @@ export const createFinancialAccount = (values) => createOwned("financial_account
 export const updateFinancialAccount = (id, values) => updateOwned("financial_accounts", id, values);
 export const deleteFinancialAccount = (id) => deleteOwned("financial_accounts", id);
 
+export async function saveManualBankAccount({ id, institution, suffix, balance, expectedBalance }, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("save_manual_bank_account", {
+    p_id: id || null, p_institution: institution, p_suffix: suffix,
+    p_balance: balance, p_expected_balance: expectedBalance ?? null
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Bank accounts require the latest database migration.");
+  }
+  if (error) throw error;
+}
+
 export const listProtectionPolicies = () => listOwned("protection_policies");
 export const createProtectionPolicy = (values) => createOwned("protection_policies", values);
 export const updateProtectionPolicy = (id, values) => updateOwned("protection_policies", id, values);

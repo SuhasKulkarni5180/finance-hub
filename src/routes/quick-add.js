@@ -5,13 +5,14 @@ import { isIncomeVisible } from "../lib/income-privacy.js";
 import { changeQuickStatementLink, deleteQuickTransaction, saveQuickTransaction } from "../services/transactions.js";
 import { deleteDemoQuickTransaction, saveDemoQuickTransaction } from "../modules/demo-quick-transactions.js";
 import { isGoalAchieved } from "../models/goals.js";
+import { isBankAssetAccount } from "../models/finance.js";
 
 function options(items) {
   return items.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
 }
 
 function openQuickAdd() {
-  const { demo, goals, available } = getQuickAddContext();
+  const { demo, goals, accounts, available } = getQuickAddContext();
   if (!demo && !getAuthenticatedUserId()) return showToast("Sign in to save a quick transaction.");
   if (!demo && !available) return showToast("Quick Add requires the latest database migration.");
   const dialog = document.querySelector("#quick-add-dialog");
@@ -19,6 +20,8 @@ function openQuickAdd() {
   const mobile = window.matchMedia("(max-width: 760px)").matches;
   const goalOptions = goals.filter((goal) => goal.status === "active")
     .map((goal) => `<option value="${escapeHtml(goal.id)}"${isGoalAchieved(goal) ? ' class="goal-muted-label"' : ""}>${escapeHtml(goal.name)}${isGoalAchieved(goal) ? " · Achieved" : ""}</option>`).join("");
+  const accountOptions = accounts.filter(isBankAssetAccount)
+    .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)}</option>`).join("");
   dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
     <div class="finance-dialog-header"><h2${mobile ? ' tabindex="-1" autofocus' : ""}>Quick Add Transaction</h2></div>
     <p class="statement-upload-note">${demo ? "Sample data only. View entries on Activity; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
@@ -34,6 +37,7 @@ function openQuickAdd() {
         <label class="form-field" data-quick-subcategory hidden><span>Subcategory (optional)</span><select name="subcategory"><option value="">None</option></select></label>
         <label class="form-field" data-quick-goal hidden><span>Goal (optional)</span><select name="goal_id"><option value="">No goal</option>${goalOptions}</select></label>
         <label class="form-field" data-quick-salary hidden><span>Allocate salary to</span><select name="salary_allocation"><option value="next">Next Month</option><option value="current">Current Month</option><option value="custom">Custom Month</option></select></label>
+        ${demo ? "" : `<label class="form-field" data-quick-salary-account hidden><span>Salary bank account</span><select name="salary_account_id"><option value="">Choose a bank account</option>${accountOptions}</select><small>${accountOptions ? "This salary will increase the selected balance." : "Add a bank account in Settings first."}</small></label>`}
         <label class="form-field" data-quick-custom-month hidden><span>Budget month</span><input type="month" name="custom_month"></label>
         <label class="form-field"><span>Notes</span><input name="note" maxlength="500" required></label>
       </div>
@@ -57,6 +61,12 @@ function updateFields(form, resetCategory = false) {
   if (type !== "investment") form.elements.goal_id.value = "";
   const salary = type === "income" && category.value === "salary";
   form.querySelector("[data-quick-salary]").hidden = !salary;
+  const salaryAccount = form.querySelector("[data-quick-salary-account]");
+  if (salaryAccount) {
+    salaryAccount.hidden = !salary;
+    form.elements.salary_account_id.required = salary;
+    if (!salary) form.elements.salary_account_id.value = "";
+  }
   form.querySelector("[data-quick-custom-month]").hidden = !salary || form.elements.salary_allocation.value !== "custom";
 }
 
@@ -121,7 +131,7 @@ export function initializeQuickAddRoutes() {
         : deleteButton.hasAttribute("data-quick-suggestion-delete")
           ? "Delete this Quick Add transaction and all its match suggestions? The statement transaction will remain. This cannot be undone."
           : "Delete this quick transaction? This cannot be undone.";
-      if (!window.confirm(message)) return;
+      if (!window.confirm(`${message} If this is a linked salary, its bank balance will be reduced; deletion is blocked if the balance is too low.`)) return;
       const owner = getAuthenticatedUserId();
       const errorElement = deleteButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
       if (errorElement) {
@@ -184,7 +194,8 @@ export function initializeQuickAddRoutes() {
         amount: fields.amount.value, transaction_date: fields.transaction_date.value,
         transaction_type: fields.transaction_type.value, category: fields.category.value,
         subcategory: fields.subcategory.value, goal_id: fields.goal_id.value,
-        note: fields.note.value, budget_month: budgetMonth
+        note: fields.note.value, budget_month: budgetMonth,
+        salary_account_id: salary && !demo ? fields.salary_account_id.value : null
       };
       if (demo) saveDemoQuickTransaction(input);
       else {
@@ -197,7 +208,7 @@ export function initializeQuickAddRoutes() {
         showToast("Sample transaction saved. View it on Activity.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
         const activePage = getActivePage();
-        if (activePage === "expenses") {
+        if (activePage === "expenses" && !salary) {
           document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
         } else {
           document.dispatchEvent(new CustomEvent("financehub:refresh"));

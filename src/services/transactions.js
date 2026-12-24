@@ -72,8 +72,12 @@ export async function saveQuickTransaction(input, expectedUserId) {
   const ownerId = await getOwnerId();
   if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
   const record = buildQuickTransaction(input);
+  if (record.transaction_type === "income" && record.category === "salary") {
+    if (!input.salary_account_id) throw new Error("Choose a bank account for this salary.");
+    record.salary_account_id = input.salary_account_id;
+  }
   const { error } = await getSupabaseClient().from("quick_transactions").insert({ ...record, user_id: ownerId });
-  if (error?.code === "42P01" || error?.code === "PGRST205") {
+  if (["42P01", "PGRST205", "42703", "PGRST204"].includes(error?.code)) {
     throw new Error("Quick Add requires the latest database migration.");
   }
   if (error) throw error;

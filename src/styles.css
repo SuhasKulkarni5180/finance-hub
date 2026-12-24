@@ -1145,6 +1145,9 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   .finance-form-grid { grid-template-columns: 1fr; }
   .finance-dialog-form { padding: 17px; }
   #quick-add-form input, #quick-add-form select { font-size: 16px; }
+  #bank-account-form input, #bank-account-form select { font-size: 16px; }
+  #bank-account-form .form-field > span { font-size: 14px; }
+  #bank-account-form .statement-upload-note { font-size: 13px; }
   #quick-add-form .form-field > span { font-size: 14px; }
   #quick-add-form .statement-upload-note, #quick-add-form .statement-upload-error { font-size: 13px; }
   #quick-add-form button { font-size: 14px; }
@@ -1308,24 +1311,10 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   flex-shrink: 0;
 }
 
-.wealth-circular-chart::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 12px solid var(--accent);
-  opacity: 0.15;
-}
-
-.wealth-circular-chart::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 12px solid;
-  border-color: var(--success) transparent transparent var(--success);
-  transform: rotate(-45deg);
-}
+.wealth-circle-ring { width: 100%; height: 100%; transform: rotate(-90deg); }
+.wealth-circle-track, .wealth-circle-progress { fill: none; stroke-width: 7; }
+.wealth-circle-track { stroke: var(--line); }
+.wealth-circle-progress { stroke: var(--accent); stroke-linecap: round; }
 
 .wealth-circle-content {
   position: absolute;
@@ -1335,20 +1324,22 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--success);
-  color: white;
+  color: var(--ink);
   font-weight: 600;
 }
 
 .wealth-circle-amount {
-  font-size: 20px;
+  max-width: 76%;
+  font-size: 18px;
   line-height: 1.2;
   font-weight: 700;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .wealth-circle-label {
   font-size: 12px;
-  opacity: 0.8;
+  color: var(--muted);
   margin-top: 4px;
 }
 
@@ -1357,15 +1348,18 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
 }
 
 .wealth-breakdown-item {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
+.wealth-breakdown-item:last-child { padding-top: 10px; border-top: 1px solid var(--line); }
 
 .wealth-breakdown-label {
   font-size: 13px;
@@ -1376,10 +1370,12 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   font-size: 15px;
   font-weight: 600;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
+.wealth-breakdown-item:first-child .wealth-breakdown-value { color: var(--accent); }
 .wealth-breakdown-value.wealth-net-worth {
-  color: var(--success);
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -1395,7 +1391,6 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   display: flex;
   flex-direction: column;
   gap: 12px;
-  cursor: pointer;
   transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -1438,6 +1433,13 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   font-size: 12px;
   color: var(--muted);
 }
+
+.wealth-bank-split { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; }
+.wealth-bank-split div { display: flex; justify-content: space-between; gap: 10px; }
+.wealth-bank-split div span { min-width: 0; overflow-wrap: anywhere; }
+.wealth-bank-split div strong { white-space: nowrap; }
+.wealth-bank-split p { margin: 0; color: var(--muted); }
+.wealth-bank-split button { justify-self: start; }
 
 .wealth-card-link {
   align-self: flex-end;
@@ -1577,7 +1579,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 
 .wealth-detail-item {
   display: grid;
-  grid-template-columns: 40px 1fr 120px 80px auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 16px;
   align-items: start;
   padding: 16px;
@@ -1600,6 +1602,8 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .wealth-detail-title {
@@ -1629,11 +1633,15 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 }
 
 .wealth-detail-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--accent);
   text-decoration: none;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
   transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -2980,13 +2988,18 @@ body { color: #202137; } /* Contrast ratio: 10.5:1 against white */
   
   .wealth-container { grid-template-columns: 1fr; }
   .wealth-cards-grid { grid-template-columns: 1fr; }
-  .wealth-detail-item { grid-template-columns: 40px 1fr; }
+  .wealth-detail-item { grid-template-columns: minmax(0, 1fr) auto; }
   .wealth-detail-amount,
   .wealth-detail-percent { text-align: left; }
-  .wealth-detail-link { text-align: left; }
+  .wealth-detail-link { grid-column: 1 / -1; text-align: left; }
   .wealth-allocation-summary { grid-template-columns: 1fr; }
   
   .install-guides { grid-template-columns: 1fr; }
+}
+@media (max-width: 390px) {
+  .wealth-net-worth-visual { flex-direction: column; align-items: stretch; }
+  .wealth-circular-chart { align-self: center; }
+  .wealth-net-worth-breakdown { padding-left: 0; border-left: 0; }
 }
 
 /* ==================== MOBILE LANDSCAPE / SMALL DESKTOP: 900px ==================== */

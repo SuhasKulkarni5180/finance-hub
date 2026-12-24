@@ -102,7 +102,11 @@ A private, mobile-first personal finance PWA scaffold. The existing frontend is 
 
 ## Start the app
 
-The redesigned navigation keeps Expenses, Investments, Retirement and Liabilities available alongside the Wealth overview, Financial Health and Settings. Wealth and Overview use the same underlying financial records and net-worth calculation.
+The redesigned navigation keeps Expenses, Investments, Retirement and Liabilities available alongside the Wealth overview, Financial Health and Settings. Wealth and Overview use the same underlying financial records and net-worth calculation. Wealth details show recorded accounts, holdings, retirement accounts and liabilities; an empty workspace shows an empty state rather than example records.
+
+The Wealth net-worth ring shows net worth as a rounded percentage of total assets. When assets are zero or net worth is negative, the ring shows no percentage.
+
+After applying `20261224000000_salary_bank_accounts.sql`, add bank accounts in Settings using the bank, last four digits and current balance. Wealth shows each recorded bank balance and their sum. New Quick Add salary entries require a bank account and increase its balance atomically; deleting one reverses the credit and is blocked if the balance is too low. Other Quick Add transactions and imported statements do not automatically update bank balances, so review balances manually. Existing salary entries are not retroactively linked or credited. Statement matching uses the bank and last four digits and still asks for confirmation where needed.
 
 For private-workspace testing, configure a **separate local Supabase stack or test project**, not the existing production project. This repository does not include your original `.env.local` or personal data. Review every pending migration before applying it; the WhatsApp data-deletion warning below also applies to existing databases.
 

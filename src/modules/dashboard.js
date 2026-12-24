@@ -444,24 +444,8 @@ function renderPrivateDashboard(data) {
         <h3>Review Queue</h3>
       </div>
       <div class="review-queue">
-        <div class="review-item">
-          <div class="review-item-icon">📄</div>
-          <div class="review-item-content">
-            <strong>Possible duplicate entry</strong>
-            <span class="review-item-meta">₹2,500 · 15 Dec 2026 · HDFC Bank</span>
-          </div>
-          <span class="review-status">Needs review</span>
-          <button class="review-nav">${icons.arrow}</button>
-        </div>
-        <div class="review-item">
-          <div class="review-item-icon">📄</div>
-          <div class="review-item-content">
-            <strong>Uncategorized entry</strong>
-            <span class="review-item-meta">₹1,200 · 12 Dec 2026 · ICICI Bank</span>
-          </div>
-          <span class="review-status">Needs review</span>
-          <button class="review-nav">${icons.arrow}</button>
-        </div>
+        <p class="overview-empty">Review imported and Quick Add transactions in Activity.</p>
+        <button class="link-button" type="button" data-page="expenses">Open Activity</button>
       </div>
     </section>
     </div></div>`;

@@ -1,5 +1,7 @@
-import { pageHeading, escapeHtml } from "../components/finance-ui.js";
+import { pageHeading, escapeHtml, preciseMoney } from "../components/finance-ui.js";
 import { incomePrivacyButton } from "../lib/income-privacy.js";
+import { banks } from "../lib/document-validation.js";
+import { isBankAssetAccount } from "../models/finance.js";
 import packageInfo from "../../package.json" with { type: "json" };
 
 export function renderGlobalDisclaimer() {
@@ -92,9 +94,23 @@ export function renderFinancialHealthGuide(score = "") {
     </section>`;
 }
 
-export function renderSettings({ demo }) {
+export function renderSettings({ demo, data = {} }) {
+  const accounts = (data.accounts || []).filter(isBankAssetAccount);
+  const canEdit = (account) => {
+    const match = /^(.*?) - [0-9]{4}$/.exec(account.name);
+    return match && banks.some((bank) => bank.name === match[1]);
+  };
+  const bankOptions = [...banks].sort((a, b) => a.name.localeCompare(b.name))
+    .map((bank) => `<option value="${escapeHtml(bank.name)}">${escapeHtml(bank.name)}</option>`).join("");
   return `${pageHeading({ eyebrow: "Your workspace", title: "Settings", description: "Manage privacy, documents and access to your workspace." })}
     <div class="settings-grid">
+      <section class="card info-card"><h2>Bank accounts</h2>
+        <p>Balances are entered manually. Quick Add salary increases the selected balance; other transactions do not update it automatically.</p>
+        ${demo ? "<p>Bank account management is available in your private workspace.</p>" : `
+          ${accounts.length ? `<ul>${accounts.map((account) => `<li>${escapeHtml(account.name)}: ${preciseMoney(account.balance)}
+            ${canEdit(account) ? `<button class="link-button" type="button" data-action="edit-bank-account" data-account-id="${escapeHtml(account.id)}">Edit balance</button>` : ""}</li>`).join("")}</ul>` : "<p>No bank accounts added yet.</p>"}
+          <button class="secondary-button" type="button" data-action="add-bank-account">Add bank account</button>`}
+      </section>
       <section class="card info-card"><h2>Privacy</h2>
         <p>Statement category memory is stored in this browser as merchant fingerprints. Hashing is not encryption.</p>
         <button class="secondary-button" type="button" data-action="clear-category-memory">Clear saved categories</button>
@@ -115,7 +131,17 @@ export function renderSettings({ demo }) {
         ${demo ? "<p>Available in your private workspace only.</p>" : '<button class="danger-button" type="button" data-action="open-financial-reset">Clear financial data</button>'}
       </section>
     </div>
-    ${demo ? "" : `<dialog class="finance-dialog" id="financial-reset-dialog" aria-labelledby="financial-reset-title">
+    ${demo ? "" : `<dialog class="finance-dialog" id="bank-account-dialog" aria-labelledby="bank-account-title">
+      <form class="finance-dialog-form" id="bank-account-form">
+        <div class="finance-dialog-header"><h2 id="bank-account-title" tabindex="-1" autofocus>Bank account</h2></div>
+        <label class="form-field"><span>Bank</span><select name="institution" required><option value="">Choose a bank</option>${bankOptions}</select></label>
+        <label class="form-field"><span>Last four account digits</span><input name="suffix" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
+        <label class="form-field"><span>Current balance (₹)</span><input name="balance" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+        <p class="statement-upload-note">Enter the current balance, including any salary already received. Only new Quick Add salary entries increase this amount. Bank and account digits cannot be changed after creation.</p>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-bank-account">Cancel</button><button class="primary-button" type="submit">Save account</button></div>
+      </form>
+    </dialog><dialog class="finance-dialog" id="financial-reset-dialog" aria-labelledby="financial-reset-title">
       <form class="finance-dialog-form" id="financial-reset-form">
         <div class="finance-dialog-header"><h2 id="financial-reset-title">Clear all financial data?</h2></div>
         <p>This permanently deletes your transactions, financial accounts, investments, retirement funds, goals, liabilities, policies, snapshots and import history. This cannot be undone.</p>

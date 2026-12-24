@@ -255,12 +255,19 @@ export function buildMonthlyCashflow(transactions = [], savedCashflow = []) {
   ));
 }
 
-export function calculateNetWorth({ accounts = [], holdings = [], retirementAccounts = [], liabilities = [] }) {
-  const assetAccounts = accounts.filter((account) => (
-    account.balance_type === "asset"
+export function isBankAssetAccount(account) {
+  return account.balance_type === "asset"
+    && ["bank", "savings_account", "current_account"].includes(account.account_type);
+}
+
+export function isNetWorthAssetAccount(account) {
+  return account.balance_type === "asset"
     && account.account_type !== "brokerage"
-    && !["epf", "nps"].includes(account.account_type)
-  ));
+    && !["epf", "nps"].includes(account.account_type);
+}
+
+export function calculateNetWorth({ accounts = [], holdings = [], retirementAccounts = [], liabilities = [] }) {
+  const assetAccounts = accounts.filter(isNetWorthAssetAccount);
   const accountAssets = assetAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
   const holdingAssets = holdings.reduce((sum, holding) => (
     sum + (Number(holding.quantity) || 0) * (Number(holding.current_price ?? holding.average_price) || 0)

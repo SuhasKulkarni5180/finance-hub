@@ -1,12 +1,41 @@
-import { getAuthenticatedUserId, isDemoMode, showToast } from "../app.js";
-import { resetFinancialData } from "../services/finance.js";
+import { getAuthenticatedUserId, getWorkspaceData, isDemoMode, showToast } from "../app.js";
+import { resetFinancialData, saveManualBankAccount } from "../services/finance.js";
+import { isBankAssetAccount } from "../models/finance.js";
 
 let busy = false;
 let expectedUserId = null;
+let bankBusy = false;
+let bankEdit = null;
+let bankUserId = null;
 
 export function initializeSettingsRoutes() {
   document.addEventListener("click", (event) => {
     const action = event.target.closest("[data-action]")?.dataset.action;
+    const bankDialog = document.querySelector("#bank-account-dialog");
+    if (["add-bank-account", "edit-bank-account"].includes(action) && bankDialog && !bankBusy && !isDemoMode()) {
+      bankUserId = getAuthenticatedUserId();
+      if (!bankUserId) return showToast("Sign in to manage bank accounts.");
+      const id = event.target.closest("[data-action]").dataset.accountId;
+      bankEdit = id ? (getWorkspaceData()?.accounts || []).find((account) => account.id === id && isBankAssetAccount(account)) : null;
+      if (id && !bankEdit) return showToast("The bank account is no longer available.");
+      const form = bankDialog.querySelector("form");
+      form.reset();
+      form.querySelector(".finance-dialog-error").hidden = true;
+      form.elements.institution.disabled = Boolean(bankEdit);
+      form.elements.suffix.disabled = Boolean(bankEdit);
+      if (bankEdit) {
+        const match = /^(.*?) - ([0-9]{4})$/.exec(bankEdit.name);
+        form.elements.institution.value = match?.[1] || bankEdit.provider || "";
+        form.elements.suffix.value = match?.[2] || "";
+        form.elements.balance.value = bankEdit.balance;
+      }
+      bankDialog.showModal();
+      return;
+    }
+    if (action === "cancel-bank-account" && bankDialog && !bankBusy) {
+      bankDialog.close();
+      return;
+    }
     const dialog = document.querySelector("#financial-reset-dialog");
     if (action === "open-financial-reset" && dialog && !isDemoMode() && !busy) {
       expectedUserId = getAuthenticatedUserId();
@@ -24,10 +53,43 @@ export function initializeSettingsRoutes() {
 
   document.addEventListener("cancel", (event) => {
     if (event.target.id === "financial-reset-dialog" && busy) event.preventDefault();
+    if (event.target.id === "bank-account-dialog" && bankBusy) event.preventDefault();
   }, true);
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
+    if (form.id === "bank-account-form") {
+      event.preventDefault();
+      if (bankBusy) return;
+      const errorElement = form.querySelector(".finance-dialog-error");
+      if (isDemoMode() || getAuthenticatedUserId() !== bankUserId) {
+        errorElement.textContent = "Your session changed. Sign in and try again.";
+        errorElement.hidden = false;
+        return;
+      }
+      bankBusy = true;
+      errorElement.hidden = true;
+      const buttons = form.querySelectorAll("button");
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        await saveManualBankAccount({ id: bankEdit?.id, institution: form.elements.institution.value,
+          suffix: form.elements.suffix.value, balance: form.elements.balance.value,
+          expectedBalance: bankEdit?.balance }, bankUserId);
+        form.closest("dialog").close();
+        if (getAuthenticatedUserId() === bankUserId) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Bank account saved.");
+        }
+      } catch (error) {
+        console.error("Could not save bank account:", error);
+        errorElement.textContent = error.message || "Could not save bank account.";
+        errorElement.hidden = false;
+      } finally {
+        bankBusy = false;
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+      return;
+    }
     if (form.id !== "financial-reset-form") return;
     event.preventDefault();
     if (busy) return;

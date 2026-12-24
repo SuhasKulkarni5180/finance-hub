@@ -49,6 +49,7 @@ test("investments navigation and Zerodha controls use the private workspace", as
   const redirects = [];
   const app = { innerHTML: "" };
   const toast = { textContent: "", classList: { add() {}, remove() {} } };
+  let client;
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
     readyState: "loading",
     addEventListener(name, callback) { (listeners[name] ||= []).push(callback); },
@@ -72,7 +73,7 @@ test("investments navigation and Zerodha controls use the private workspace", as
     const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
     const { initializeZerodhaRoutes } = await server.ssrLoadModule("/src/routes/zerodha.js");
     const { initializeCoinRoutes } = await server.ssrLoadModule("/src/routes/coin.js");
-    const client = getSupabaseClient();
+    client = getSupabaseClient();
     client.auth.stopAutoRefresh();
     const invoke = async (name, { body }) => {
       assert.equal(name, "kite");
@@ -127,6 +128,7 @@ test("investments navigation and Zerodha controls use the private workspace", as
     assert.deepEqual(actions, ["connect", "connect", "sync-coin", "disconnect"]);
     assert.equal(refreshes, 3);
   } finally {
+    if (client) await client.auth.dispose();
     await server.close();
     for (const name of globals) {
       const original = originals.get(name);

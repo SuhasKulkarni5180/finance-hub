@@ -18,7 +18,7 @@ test("demo pages omit the sample action lab while retaining Quick Add", async ()
   try {
     const { showDemoShell, showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
     showDemoShell();
-    for (const page of ["overview", "expenses", "wealth", "goals", "retirement", "health-guide", "protection", "insights", "settings", "about", "install"]) {
+    for (const page of ["overview", "expenses", "wealth", "investments", "goals", "retirement", "health-guide", "protection", "insights", "settings", "about", "install"]) {
       listeners.click({ target: { closest(selector) { return selector === "[data-page]" ? { dataset: { page } } : null; } } });
       assert.doesNotMatch(app.innerHTML, /demo-action-lab|Try sample actions/);
       assert.match(app.innerHTML, /data-quick-add/);
@@ -32,6 +32,111 @@ test("demo pages omit the sample action lab while retaining Quick Add", async ()
       if (original) Object.defineProperty(globalThis, name, original);
       else delete globalThis[name];
     }
+  }
+});
+
+test("investments navigation and Zerodha controls use the private workspace", async () => {
+  const globals = ["document", "window", "sessionStorage"];
+  const originals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const originalUrl = process.env.VITE_SUPABASE_URL;
+  const originalKey = process.env.VITE_SUPABASE_ANON_KEY;
+  process.env.VITE_SUPABASE_URL = "https://example.invalid";
+  process.env.VITE_SUPABASE_ANON_KEY = "synthetic-public-key";
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const listeners = {};
+  const pending = [];
+  const actions = [];
+  const redirects = [];
+  const app = { innerHTML: "" };
+  const toast = { textContent: "", classList: { add() {}, remove() {} } };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    readyState: "loading",
+    addEventListener(name, callback) { (listeners[name] ||= []).push(callback); },
+    dispatchEvent(event) {
+      for (const callback of listeners[event.type] || []) {
+        const result = callback(event);
+        if (result instanceof Promise) pending.push(result);
+      }
+    },
+    querySelector(selector) { return selector === "#app" ? app : selector === "#toast" ? toast : null; },
+    querySelectorAll() { return []; }
+  } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    scrollTo() {},
+    confirm() { return true; },
+    location: { href: "https://example.invalid/", assign(url) { redirects.push(url); } }
+  } });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { setItem() {}, removeItem() {} } });
+  try {
+    const { showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
+    const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
+    const { initializeZerodhaRoutes } = await server.ssrLoadModule("/src/routes/zerodha.js");
+    const { initializeCoinRoutes } = await server.ssrLoadModule("/src/routes/coin.js");
+    const client = getSupabaseClient();
+    client.auth.stopAutoRefresh();
+    const invoke = async (name, { body }) => {
+      assert.equal(name, "kite");
+      actions.push(body.action);
+      if (body.action === "connect" && actions.length === 1) {
+        return { data: { loginUrl: "https://kite.zerodha.com/connect/login" }, error: null };
+      }
+      return { data: { connected: true, equityHoldingCount: 1, holdingsCount: 1, sipCount: 0 }, error: null };
+    };
+    Object.defineProperty(client, "functions", { value: { invoke } });
+    initializeZerodhaRoutes();
+    initializeCoinRoutes();
+    let refreshes = 0;
+    document.addEventListener("financehub:refresh", () => { refreshes += 1; });
+    const data = {
+      profile: { onboarding_completed_at: "2026-01-01" },
+      accounts: [], retirementAccounts: [], goals: [], goalAssetValues: [],
+      holdings: [{ id: "manual", name: "Synthetic manual fund", symbol: "MANUAL", holding_type: "mutual_fund",
+        quantity: 1, average_price: 10, current_price: 20, source: "manual" }]
+    };
+    const user = { id: "owner", email: "sample@example.invalid" };
+    const click = (kind, value) => {
+      const element = { dataset: { [kind]: value } };
+      for (const callback of listeners.click) callback({ target: { closest(selector) {
+        return selector === `[data-${kind}]` ? element : null;
+      } } });
+    };
+    showAuthenticatedShell(user, data);
+    const sidebar = app.innerHTML.split('<nav class="nav-list"')[1].split("</nav>")[0];
+    const mobile = app.innerHTML.split('<nav class="mobile-nav"')[1].split("</nav>")[0];
+    assert.match(sidebar, /data-page="investments"[^>]*>[\s\S]*?<span>Investments<\/span>/);
+    assert.match(mobile, /class="mobile-more-panel"[\s\S]*data-page="investments"/);
+    click("page", "investments");
+    assert.match(app.innerHTML, /breadcrumb[^>]*>Finance Hub[\s\S]*?<strong>Investments<\/strong>/);
+    assert.match(app.innerHTML, /Synthetic Manual Fund/i);
+    assert.match(app.innerHTML, /data-action="connect">Connect account/);
+    assert.doesNotMatch(app.innerHTML, /data-action="sync-coin"/);
+    click("action", "connect");
+    await Promise.all(pending.splice(0));
+    assert.deepEqual(redirects, ["https://kite.zerodha.com/connect/login"]);
+
+    data.accounts.push({ id: "broker", name: "Zerodha", account_type: "brokerage", provider: "zerodha", balance: 0 });
+    showAuthenticatedShell(user, data);
+    assert.match(app.innerHTML, /data-action="connect">Sync holdings/);
+    assert.match(app.innerHTML, /data-action="sync-coin">Sync Coin data/);
+    click("action", "connect");
+    await Promise.all(pending.splice(0));
+    click("action", "sync-coin");
+    await Promise.all(pending.splice(0));
+    click("action", "disconnect-zerodha");
+    await Promise.all(pending.splice(0));
+    assert.deepEqual(actions, ["connect", "connect", "sync-coin", "disconnect"]);
+    assert.equal(refreshes, 3);
+  } finally {
+    await server.close();
+    for (const name of globals) {
+      const original = originals.get(name);
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    }
+    if (originalUrl === undefined) delete process.env.VITE_SUPABASE_URL;
+    else process.env.VITE_SUPABASE_URL = originalUrl;
+    if (originalKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
+    else process.env.VITE_SUPABASE_ANON_KEY = originalKey;
   }
 });
 

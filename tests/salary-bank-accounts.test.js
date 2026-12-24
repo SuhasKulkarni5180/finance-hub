@@ -26,6 +26,45 @@ test("salary balances are owner-scoped, atomic, reversible and compatible with r
     const account = await create("HDFC Bank", "1234", 100);
     await assert.rejects(create("HDFC Bank", "1234", 200), /already exists/);
     await assert.rejects(create("HDFC Bank", "12AB", 200), /four digits/);
+    const editable = await create("ICICI Bank", "5555", 50);
+    const updateAccount = (id, bank, suffix, amount, oldAmount, oldName) => db.query(
+      "select public.update_manual_bank_account($1,$2,$3,$4,$5,$6)",
+      [id, bank, suffix, amount, oldAmount, oldName]);
+    const deleteAccount = (id, name, amount) => db.query(
+      "select public.delete_manual_bank_account($1,$2,$3)", [id, name, amount]);
+    await assert.rejects(updateAccount(editable, "HDFC Bank", "1234", 50, 50, "ICICI Bank - 5555"), /already exists/);
+    await assert.rejects(updateAccount(editable, "ICICI Bank", "5556", 70, 49, "ICICI Bank - 5555"), /changed/);
+    await updateAccount(editable, "ICICI Bank", "5556", 70, 50, "ICICI Bank - 5555");
+    await assert.rejects(deleteAccount(editable, "ICICI Bank - 5555", 70), /changed/);
+    await deleteAccount(editable, "ICICI Bank - 5556", 70);
+    assert.equal((await db.query("select count(*)::int as n from public.financial_accounts where id=$1", [editable])).rows[0].n, 0);
+    await assert.rejects(db.query(`insert into public.document_account_bindings(user_id,account_key,institution,account_suffix)
+      values ($1,$2,'ICICI Bank','5556')`, [owner, `bank-id:${editable}`]), /no longer available/);
+    const goalAccount = await create("ICICI Bank", "9999", 10);
+    const goal = (await db.query("insert into public.financial_goals(user_id,name,target_amount) values ($1,'Sample goal',100) returning id", [owner])).rows[0].id;
+    await db.query(`insert into public.asset_allocations(user_id,goal_id,goal_asset_id,allocation_percent)
+      select $1,$2,id,100 from public.goal_assets where financial_account_id=$3`, [owner, goal, goalAccount]);
+    await assert.rejects(deleteAccount(goalAccount, "ICICI Bank - 9999", 10), /linked to transactions/);
+    await db.query("delete from public.asset_allocations where user_id=$1 and goal_id=$2", [owner, goal]);
+    await deleteAccount(goalAccount, "ICICI Bank - 9999", 10);
+    const verified = await create("ICICI Bank", "7777", 10);
+    await db.query(`insert into public.document_imports(user_id,file_hash,document_kind,account_key,status,claim_token)
+      values ($1,repeat('c',64),'bank',$2,'processing',gen_random_uuid())`, [owner, `bank-id:${verified}`]);
+    await assert.rejects(deleteAccount(verified, "ICICI Bank - 7777", 10), /document history/);
+    await assert.rejects(updateAccount(verified, "ICICI Bank", "7778", 10, 10, "ICICI Bank - 7777"), /cannot be changed/);
+    await assert.rejects(db.query(`insert into public.document_account_bindings(user_id,account_key,institution,account_suffix)
+      values ($1,$2,'ICICI Bank','7778')`, [owner, `bank-id:${verified}`]), /changed/);
+    await db.query(`insert into public.document_account_bindings(user_id,account_key,institution,account_suffix)
+      values ($1,$2,'ICICI Bank','7777')`, [owner, `bank-id:${verified}`]);
+    await db.query("update public.document_imports set status='completed' where user_id=$1 and account_key=$2",
+      [owner, `bank-id:${verified}`]);
+    const legacy = await create("HDFC Bank", "8888", 10);
+    await db.query("update public.financial_accounts set provider=null where id=$1", [legacy]);
+    await db.query(`insert into public.document_account_bindings(user_id,account_key,institution,account_suffix)
+      values ($1,'bank-label:hdfc bank','HDFC Bank','8888')`, [owner]);
+    await assert.rejects(updateAccount(legacy, "ICICI Bank", "8888", 10, 10, "HDFC Bank - 8888"), /cannot be changed/);
+    await updateAccount(legacy, "HDFC Bank", "8888", 20, 10, "HDFC Bank - 8888");
+    await assert.rejects(deleteAccount(legacy, "HDFC Bank - 8888", 20), /document history/);
     const insert = (user, accountId) => db.query(`insert into public.quick_transactions
       (user_id,transaction_date,amount,transaction_type,category,budget_month,note,salary_account_id)
       values ($1,'2026-12-01',500,'income','salary','2026-12-01','Sample',$2) returning id`, [user, accountId]);
@@ -33,6 +72,7 @@ test("salary balances are owner-scoped, atomic, reversible and compatible with r
     const id = (await insert(owner, account)).rows[0].id;
     const balance = async () => Number((await db.query("select balance from public.financial_accounts where id=$1", [account])).rows[0].balance);
     assert.equal(await balance(), 600);
+    await assert.rejects(deleteAccount(account, "HDFC Bank - 1234", 600), /linked to transactions/);
     await assert.rejects(db.query("select public.save_manual_bank_account($1,'ICICI Bank','5678',600,600)", [account]), /changed/);
     await assert.rejects(db.query("select public.save_manual_bank_account($1,'HDFC Bank','1234',20,100)", [account]), /changed/);
     await db.query("select public.save_manual_bank_account($1,'HDFC Bank','1234',20,600)", [account]);
@@ -47,6 +87,8 @@ test("salary balances are owner-scoped, atomic, reversible and compatible with r
       (user_id,financial_account_id,account_label,transaction_date,description,direction,amount,transaction_classification,dedupe_key)
       values ($1,$2,'HDFC Bank - 1234','2026-12-01','Salary','credit',500,'income',repeat('a',64)) returning id`,
     [owner, account])).rows[0].id;
+    await assert.rejects(updateAccount(account, "ICICI Bank", "1234", 600, 600, "HDFC Bank - 1234"), /cannot be changed/);
+    await updateAccount(account, "HDFC Bank", "1234", 600, 600, "HDFC Bank - 1234");
     await db.query("select public.link_quick_statement($1,$2)", [linkedSalary, statement]);
     assert.equal(await balance(), 600);
     assert.equal((await db.query("select public.reset_user_transactions($1) as n", [owner])).rows[0].n, 2);
@@ -62,6 +104,8 @@ test("salary balances are owner-scoped, atomic, reversible and compatible with r
     await db.exec("reset role");
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
     await db.exec("set role authenticated");
+    await assert.rejects(deleteAccount(otherAccount, "ICICI Bank - 5678", 10), /changed/);
+    await assert.rejects(updateAccount(otherAccount, "ICICI Bank", "5678", 10, 10, "ICICI Bank - 5678"), /changed/);
     await assert.rejects(insert(owner, otherAccount), /no longer available/);
     await assert.rejects(insert(other, otherAccount));
   } finally {

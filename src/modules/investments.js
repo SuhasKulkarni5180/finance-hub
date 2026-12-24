@@ -204,7 +204,8 @@ function assetDetailsFields(data, asset = null, initialType = "savings_account",
 }
 
 function renderInvestmentPage(data, demo) {
-  const holdings = demo ? [...demoHoldings, ...data.holdings] : data.holdings;
+  const brokerHoldings = data.holdings.filter((holding) => ["zerodha", "zerodha_coin"].includes(holding.source));
+  const holdings = demo ? [...demoHoldings, ...brokerHoldings] : brokerHoldings;
   const calculations = holdings.map((holding) => ({ holding, ...holdingMetrics(holding) }));
   const holdingsValue = calculations.reduce((sum, entry) => sum + entry.value, 0);
   const invested = calculations.reduce((sum, entry) => sum + entry.cost, 0);
@@ -230,7 +231,7 @@ function renderInvestmentPage(data, demo) {
     : `${includedAssetCount} included ${includedAssetCount === 1 ? "asset" : "assets"} · archived excluded`;
   const descriptor = demo
     ? "Illustrative holdings and returns. Connect Zerodha or add investments in your private workspace."
-    : "Track cash, deposits, mutual funds, and stocks. Assign each asset to a life goal as you add or edit it.";
+    : "Track cash, deposits, mutual funds, and stocks. Assign each asset to a life goal as you add or edit it. Retirement accounts are shown separately in Retirement.";
   const label = demo ? '<span class="sample-label">Sample portfolio</span>' : "";
 
   return `${pageHeading({

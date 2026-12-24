@@ -78,15 +78,27 @@ export const createFinancialAccount = (values) => createOwned("financial_account
 export const updateFinancialAccount = (id, values) => updateOwned("financial_accounts", id, values);
 export const deleteFinancialAccount = (id) => deleteOwned("financial_accounts", id);
 
-export async function saveManualBankAccount({ id, institution, suffix, balance, expectedBalance }, expectedUserId) {
+export async function saveManualBankAccount({ id, institution, suffix, balance, expectedBalance, expectedName }, expectedUserId) {
   const ownerId = await getOwnerId();
   if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
-  const { error } = await getSupabaseClient().rpc("save_manual_bank_account", {
-    p_id: id || null, p_institution: institution, p_suffix: suffix,
-    p_balance: balance, p_expected_balance: expectedBalance ?? null
-  });
+  const args = { p_id: id || null, p_institution: institution, p_suffix: suffix,
+    p_balance: balance, p_expected_balance: expectedBalance ?? null };
+  if (id) args.p_expected_name = expectedName;
+  const { error } = await getSupabaseClient().rpc(id ? "update_manual_bank_account" : "save_manual_bank_account", args);
   if (error?.code === "PGRST202" || error?.code === "42883") {
     throw new Error("Bank accounts require the latest database migration.");
+  }
+  if (error) throw error;
+}
+
+export async function deleteManualBankAccount(account, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("delete_manual_bank_account", {
+    p_id: account.id, p_expected_name: account.name, p_expected_balance: account.balance
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Bank account deletion requires the latest database migration.");
   }
   if (error) throw error;
 }

@@ -1,5 +1,5 @@
 import { getAuthenticatedUserId, getWorkspaceData, isDemoMode, showToast } from "../app.js";
-import { resetFinancialData, saveManualBankAccount } from "../services/finance.js";
+import { deleteManualBankAccount, resetFinancialData, saveManualBankAccount } from "../services/finance.js";
 import { isBankAssetAccount } from "../models/finance.js";
 
 let busy = false;
@@ -21,8 +21,6 @@ export function initializeSettingsRoutes() {
       const form = bankDialog.querySelector("form");
       form.reset();
       form.querySelector(".finance-dialog-error").hidden = true;
-      form.elements.institution.disabled = Boolean(bankEdit);
-      form.elements.suffix.disabled = Boolean(bankEdit);
       if (bankEdit) {
         const match = /^(.*?) - ([0-9]{4})$/.exec(bankEdit.name);
         form.elements.institution.value = match?.[1] || bankEdit.provider || "";
@@ -30,6 +28,29 @@ export function initializeSettingsRoutes() {
         form.elements.balance.value = bankEdit.balance;
       }
       bankDialog.showModal();
+      return;
+    }
+    if (action === "delete-bank-account" && !bankBusy && !isDemoMode()) {
+      const owner = getAuthenticatedUserId();
+      if (!owner) return showToast("Sign in to manage bank accounts.");
+      const button = event.target.closest("[data-action]");
+      const account = (getWorkspaceData()?.accounts || []).find((item) => item.id === button.dataset.accountId && isBankAssetAccount(item));
+      if (!account) return showToast("The bank account is no longer available.");
+      if (!window.confirm(`Delete ${account.name}? Its balance will be removed from Wealth. Accounts linked to transactions, goals or document history cannot be deleted.`)) return;
+      bankBusy = true;
+      button.disabled = true;
+      deleteManualBankAccount(account, owner).then(() => {
+        if (getAuthenticatedUserId() === owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Bank account deleted.");
+        }
+      }).catch((error) => {
+        console.error("Could not delete bank account:", error);
+        showToast(error.message || "Could not delete bank account.");
+      }).finally(() => {
+        bankBusy = false;
+        button.disabled = false;
+      });
       return;
     }
     if (action === "cancel-bank-account" && bankDialog && !bankBusy) {
@@ -74,7 +95,7 @@ export function initializeSettingsRoutes() {
       try {
         await saveManualBankAccount({ id: bankEdit?.id, institution: form.elements.institution.value,
           suffix: form.elements.suffix.value, balance: form.elements.balance.value,
-          expectedBalance: bankEdit?.balance }, bankUserId);
+          expectedBalance: bankEdit?.balance, expectedName: bankEdit?.name }, bankUserId);
         form.closest("dialog").close();
         if (getAuthenticatedUserId() === bankUserId) {
           document.dispatchEvent(new CustomEvent("financehub:refresh"));

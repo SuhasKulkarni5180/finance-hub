@@ -134,7 +134,7 @@ export function isInvestmentContribution(transaction) {
 export function getInvestmentAssetRecords({ accounts = [], holdings = [] }) {
   return [
     ...accounts.filter((account) => account.balance_type === "asset"
-      && ["savings_account", "rd", "fd"].includes(account.account_type))
+      && ["rd", "fd"].includes(account.account_type))
       .map((record) => ({ type: record.account_type, record, recordKind: "account" })),
     ...holdings.map((record) => ({
       type: record.holding_type === "mutual_fund" ? "mutual_fund" : "stocks",
@@ -142,6 +142,12 @@ export function getInvestmentAssetRecords({ accounts = [], holdings = [] }) {
       recordKind: "holding"
     }))
   ];
+}
+
+export function getLiquidAssetRecords({ accounts = [] }) {
+  return accounts.filter((account) => account.balance_type === "asset"
+    && ["bank", "savings_account", "current_account"].includes(account.account_type))
+    .map((record) => ({ type: record.account_type, record, recordKind: "account" }));
 }
 
 export function summarizeTransactions(transactions = []) {

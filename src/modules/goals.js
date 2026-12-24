@@ -221,10 +221,11 @@ function goalSummaryCard(goal, contributions) {
       : ["vehicle", "car", "car_purchase"].includes(goal.category) ? goalCategoryIcons.vehicle
         : ["emergency", "emergency_fund"].includes(goal.category) ? icons.cash : icons.target;
   const forecast = metrics.schedule === "Complete" ? "Target reached" : metrics.projectedCompletion || "Insufficient history";
-  const linkedAssets = metrics.linkedAssets.length
-    ? `<ul class="goal-asset-list">${metrics.linkedAssets.map((asset) => `<li><span><strong>${escapeHtml(formatInvestmentName(asset.asset_name))}</strong><small>${escapeHtml(assetTypeLabels[asset.asset_type] || asset.asset_type)} · ${Number(asset.allocation_percent)}% allocated</small></span><strong>${preciseMoney(asset.contribution_value)}</strong></li>`).join("")}</ul>`
+  const nonBankAssets = metrics.linkedAssets.filter((asset) => !["bank", "savings_account", "current_account"].includes(asset.asset_type));
+  const linkedAssets = nonBankAssets.length
+    ? `<ul class="goal-asset-list">${nonBankAssets.map((asset) => `<li><span><strong>${escapeHtml(formatInvestmentName(asset.asset_name))}</strong><small>${escapeHtml(assetTypeLabels[asset.asset_type] || asset.asset_type)} · ${Number(asset.allocation_percent)}% allocated</small></span><strong>${preciseMoney(asset.contribution_value)}</strong></li>`).join("")}</ul>`
     : '<p class="goal-no-assets">No assets linked yet.</p>';
-  const canSyncZerodha = metrics.linkedAssets.some((asset) => (
+  const canSyncZerodha = nonBankAssets.some((asset) => (
     asset.asset_type === "zerodha_holding" || asset.asset_type === "stocks" || asset.asset_type === "mutual_fund"
   ));
   const actions = archived ? "" : `<div class="goal-management-actions"><button class="secondary-button" data-action="edit-goal" data-goal-id="${goalId}">Edit goal</button><button class="secondary-button" data-action="archive-goal" data-goal-id="${goalId}" data-goal-name="${name}">Archive goal</button>${canSyncZerodha ? '<button class="secondary-button" data-action="connect">Sync Zerodha</button>' : ""}${achieved ? "" : `<button class="danger-button" data-action="delete-goal" data-goal-id="${goalId}" data-goal-name="${name}">Delete goal</button>`}</div>`;
@@ -252,7 +253,7 @@ function goalSummaryCard(goal, contributions) {
       <div class="goal-funding-details" id="goal-details-${goalId}" data-goal-details="${goalId}" hidden>
         ${goal.start_date || goal.target_date ? `<div class="goal-card-forecast">${goal.start_date ? `<span>Start date: <strong>${escapeHtml(goalDate(goal.start_date))}</strong></span>` : ""}${goal.target_date ? `<span>End date: <strong>${escapeHtml(goalDate(goal.target_date))}</strong></span>` : ""}</div>` : ""}
         ${archived ? "" : `<div class="goal-card-forecast"><span>Gap: <strong>${preciseMoney(metrics.remaining)}</strong></span><span>Forecast completion: <strong>${escapeHtml(forecast)}</strong></span></div>`}
-        <div class="goal-assets-heading"><h3>Linked assets and contribution breakdown</h3><span>${metrics.linkedAssets.length} assets</span></div>
+        <div class="goal-assets-heading"><h3>Linked assets and contribution breakdown</h3><span>${nonBankAssets.length} assets</span></div>
         ${linkedAssets}${actions}
       </div>
     </div>

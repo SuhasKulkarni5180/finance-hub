@@ -1,5 +1,5 @@
 import { dataTable, escapeHtml, metricCard, metricGrid, money, pageHeading, sectionTitle } from "../components/finance-ui.js";
-import { getInvestmentAssetRecords } from "../models/finance.js";
+import { getInvestmentAssetRecords, getLiquidAssetRecords } from "../models/finance.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 import { getDemoInvestmentData } from "./demo-investments.js";
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
@@ -17,7 +17,9 @@ const demoDeposits = [
 ];
 
 const assetTypes = {
+  bank: "Bank Account",
   savings_account: "Savings Account",
+  current_account: "Current Account",
   rd: "Recurring Deposit (RD)",
   fd: "Fixed Deposit (FD)",
   mutual_fund: "Mutual Fund",
@@ -93,6 +95,11 @@ function allInvestmentAssets(data) {
     const goalAsset = (data.goalAssetValues || []).find((asset) => asset[field] === record.id);
     assets.push(makeAsset(type, record, recordKind, goalAsset, data));
   }
+  for (const { type, record, recordKind } of getLiquidAssetRecords(data)) {
+    const field = "financial_account_id";
+    const goalAsset = (data.goalAssetValues || []).find((asset) => asset[field] === record.id);
+    assets.push(makeAsset(type, record, recordKind, goalAsset, data));
+  }
   for (const account of data.retirementAccounts || []) {
     const goalAsset = (data.goalAssetValues || []).find((asset) => asset.retirement_account_id === account.id);
     assets.push(makeAsset(account.account_type, account, "retirement", goalAsset, data));
@@ -116,11 +123,15 @@ function renderAssetRows(assets) {
     const archived = asset.goalAllocations.some((allocation) => allocation.status === "archived");
     const goalText = asset.goalAllocations.length ? formatInvestmentGoalAllocations(asset)
       : asset.type === "savings_account" ? "No goal assigned" : "Assign a goal";
-    const action = archived
-      ? '<span class="table-secondary">Restore goal to manage</span>'
-      : asset.editable
+    const editBtn = asset.editable
       ? `<button class="link-button" type="button" data-action="edit-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}">Edit</button>`
       : '<span class="table-secondary">Broker synced</span>';
+    const deleteBtn = asset.editable
+      ? `<button class="link-button danger-link" type="button" data-action="delete-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}" data-asset-name="${escapeHtml(asset.name)}">Delete</button>`
+      : "";
+    const action = archived
+      ? '<span class="table-secondary">Restore goal to manage</span>'
+      : `${editBtn}${deleteBtn ? " " + deleteBtn : ""}`;
     return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td><strong>${escapeHtml(formatInvestmentName(asset.name))}</strong><span class="table-secondary">${escapeHtml(assetTypes[asset.type] || asset.type)}${asset.symbol ? ` · ${escapeHtml(asset.symbol)}` : ""}${asset.sourceSynced ? " · Broker synced" : ""}</span></td><td>${money(asset.value)}</td><td>${goalText}</td><td>${action}</td></tr>`;
   });
   return dataTable(["ASSET", "CURRENT VALUE", "GOAL ASSIGNMENT", "MANAGE"], rows, "Add deposits, funds, or stocks to track your investments.");
@@ -223,16 +234,25 @@ function renderInvestmentPage(data, demo) {
   const mockConnection = brokerageAccounts.some((account) => account.name.endsWith("(Mock)"));
   const accountRows = brokerageAccounts.map((account) => `<tr><td>${escapeHtml(formatInvestmentName(account.name))}</td><td>${escapeHtml(account.provider || "Manual")}</td><td>${money(account.balance)}</td></tr>`);
   const assets = cacheInvestmentAssets(data).filter((asset) => !["epf", "nps"].includes(asset.type));
-  const liquidAssets = assets.filter((asset) => asset.type === "savings_account");
-  const investmentAssets = assets.filter((asset) => asset.type !== "savings_account");
+  const liquidAssets = assets.filter((asset) => ["bank", "savings_account", "current_account"].includes(asset.type));
+  const investmentAssets = assets.filter((asset) => !["bank", "savings_account", "current_account"].includes(asset.type));
   const unallocatedAssets = assets.filter((asset) => asset.goalAllocations.length === 0);
   const includedAssets = assets.filter((asset) => !asset.goalAllocations.some((allocation) => allocation.status === "archived"));
+  
+  // Build all assets table (excluding liquid assets/bank accounts)
+  const allAssetsRows = investmentAssets.map((asset) => {
+    const goalDisplay = formatInvestmentGoalAllocations(asset);
+    const editBtn = `<button class="link-button" type="button" data-action="edit-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}">Edit</button>`;
+    const deleteBtn = `<button class="link-button danger-link" type="button" data-action="delete-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}" data-asset-name="${escapeHtml(asset.name)}">Delete</button>`;
+    return `<tr><td>${escapeHtml(asset.name)}</td><td>${money(asset.value)}</td><td>${goalDisplay}</td><td>${editBtn} ${deleteBtn}</td></tr>`;
+  });
+  
   const demoAssetsValue = demo
     ? demoHoldings.reduce((sum, holding) => sum + holdingMetrics(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
     : 0;
-  const totalAssetValue = unallocatedAssets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
-  const unallocatedAssetCount = unallocatedAssets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
-  const assetCaption = unallocatedAssetCount === 0 ? "No unallocated assets" : `${unallocatedAssetCount} ${unallocatedAssetCount === 1 ? "asset" : "assets"} without goal assignment`;
+  const totalAssetValue = liquidAssets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
+  const liquidAssetCount = liquidAssets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
+  const assetCaption = liquidAssetCount === 0 ? "No liquid assets" : `${liquidAssetCount} bank ${liquidAssetCount === 1 ? "account" : "accounts"}`;
   const descriptor = demo
     ? "Illustrative holdings and returns. Connect Zerodha or add investments in your private workspace."
     : "Track savings, deposits, mutual funds, and stocks. Savings accounts can be kept without a goal. Retirement accounts are shown separately in Retirement.";
@@ -248,26 +268,21 @@ function renderInvestmentPage(data, demo) {
   })}
     ${label ? `<div class="page-meta">${label}</div>` : ""}
     ${metricGrid([
-      metricCard("Investment assets", money(totalAssetValue), assetCaption),
+      metricCard("Liquid assets", money(totalAssetValue), assetCaption),
       metricCard("Broker holdings", money(holdingsValue), `${holdings.length} funds and stocks`),
       metricCard("Broker returns", `${totalPnl >= 0 ? "+" : "−"}${money(Math.abs(totalPnl))}`, `${totalPnl >= 0 ? "↗" : "↘"} ${returnPercent}% on synced holdings`)
     ])}
+    ${!demo && investmentAssets.length ? `<section class="card">${sectionTitle("All assets & goals")}${dataTable(["ASSET", "CURRENT VALUE", "GOAL ASSIGNMENT", "MANAGE"], allAssetsRows, "No assets added yet.")}</section>` : ""}
+    <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${liquidAssets.length || demo ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No liquid assets. Bank accounts appear here. Goal-linked investments appear in their respective goal sections.</p></div>'}</section>
+    <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
+    ${demo ? "" : `<section class="card">${sectionTitle("Brokerage accounts")}${dataTable(["ACCOUNT", "SOURCE", "BALANCE"], accountRows, "No linked brokerage accounts saved yet.")}</section>`}
     ${demo ? `<section class="card demo-deposits">${sectionTitle("Sample deposits funding goals", '<span class="sample-label">Sample data</span>')}
       <p class="subheading">These illustrative deposits are linked to sample goals. In your private workspace, goal-linked investments appear in the Goals section. Sign in to manage your own assets and goal allocations.</p>
       ${dataTable(["ASSET", "TYPE", "CURRENT VALUE", "LINKED GOAL"], demoDeposits.map((deposit) => `<tr><td>${escapeHtml(deposit.name)}</td><td>${escapeHtml(deposit.type)}</td><td>${money(deposit.value)}</td><td>${escapeHtml(deposit.goal)}</td></tr>`), "")}
       <button class="link-button" type="button" data-page="goals">Explore sample goals</button></section>` : ""}
     ${demo && unallocatedAssets.length ? `<section class="card">${sectionTitle("Sample assets you added")}${renderAssetsByClass(unallocatedAssets)}</section>` : ""}
-    <div class="investment-layout">
-      <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
-      <section class="card">${sectionTitle("Broker portfolio mix", '<span class="subtle-info" title="Share of synced holdings by current value">i</span>')}
-        ${holdings.length ? `<div class="holding-allocation-list">${allocationRows(holdings, data.goals || [])}</div>` : '<div class="empty-state"><p>Sync Zerodha holdings to see broker allocation.</p></div>'}
-      </section>
-    </div>
-    ${demo ? "" : `<section class="card">${sectionTitle("Brokerage accounts")}${dataTable(["ACCOUNT", "SOURCE", "BALANCE"], accountRows, "No linked brokerage accounts saved yet.")}</section>
-    <section class="card connect-card"><div><h3>Zerodha Kite</h3><p>${mockConnection ? "Mock mode is active. These imported values are illustrative, not live portfolio data." : "Connect securely through Kite OAuth. Your API secret and access token stay on the server."}</p></div>${zerodhaLinked ? '<button class="secondary-button" data-action="disconnect-zerodha">Disconnect</button>' : ""}<button class="secondary-button" data-action="connect">${zerodhaLinked ? "Sync holdings" : "Connect account"}</button></section>
-    ${zerodhaLinked ? `<section class="card connect-card"><div><h3>Zerodha Coin</h3><p>Sync your Coin mutual-fund holdings, SIPs, and recent orders into Finance Hub. These are linked to your existing Kite connection.</p></div><button class="secondary-button" data-action="sync-coin">Sync Coin data</button></section>` : ""}
-    `}
-    <section class="card">${sectionTitle(demo ? "Sample unallocated assets" : "Unallocated assets")}${unallocatedAssets.length || demo ? renderAssetRows(unallocatedAssets.filter((asset) => asset.type === "savings_account")) : '<div class="empty-state"><p>No unallocated savings accounts. Linked investments appear in their respective goal sections.</p></div>'}</section>
+    ${demo ? "" : `<section class="card connect-card"><div><h3>Zerodha Kite</h3><p>${mockConnection ? "Mock mode is active. These imported values are illustrative, not live portfolio data." : "Connect securely through Kite OAuth. Your API secret and access token stay on the server."}</p></div>${zerodhaLinked ? '<button class="secondary-button" data-action="disconnect-zerodha">Disconnect</button>' : ""}<button class="secondary-button" data-action="connect">${zerodhaLinked ? "Sync holdings" : "Connect account"}</button></section>
+    ${zerodhaLinked ? `<section class="card connect-card"><div><h3>Zerodha Coin</h3><p>Sync your Coin mutual-fund holdings, SIPs, and recent orders into Finance Hub. These are linked to your existing Kite connection.</p></div><button class="secondary-button" data-action="sync-coin">Sync Coin data</button></section>` : ""}`}
     <dialog class="finance-dialog" id="investment-asset-dialog"></dialog>`;
 }
 

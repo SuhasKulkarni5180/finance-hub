@@ -4,7 +4,7 @@ import {
   getInvestmentWorkspaceData,
   renderInvestmentAssetDialog
 } from "../modules/investments.js";
-import { saveFinancialAssetWithGoal } from "../services/finance.js";
+import { saveFinancialAssetWithGoal, deleteFinancialAccount, deleteInvestmentHolding } from "../services/finance.js";
 import { saveDemoInvestment } from "../modules/demo-investments.js";
 
 let saveBusy = false;
@@ -165,6 +165,27 @@ async function saveAsset(event) {
   }
 }
 
+async function deleteInvestmentAsset(recordId, assetType) {
+  if (isDemoMode()) {
+    showToast("Cannot delete assets in demo mode.");
+    return;
+  }
+  try {
+    if (["rd", "fd", "savings_account", "current_account", "bank"].includes(assetType)) {
+      await deleteFinancialAccount(recordId);
+    } else if (["mutual_fund", "stocks"].includes(assetType)) {
+      await deleteInvestmentHolding(recordId);
+    } else {
+      throw new Error("Unknown asset type.");
+    }
+    document.dispatchEvent(new CustomEvent("financehub:refresh"));
+    showToast("Asset deleted successfully.");
+  } catch (error) {
+    console.error("Could not delete investment asset:", error);
+    showToast("Could not delete this asset. " + (error.message || ""));
+  }
+}
+
 export function initializeInvestmentRoutes() {
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
@@ -179,6 +200,13 @@ export function initializeInvestmentRoutes() {
         return;
       }
       openAssetDialog(asset);
+    } else if (button?.dataset.action === "delete-investment-asset") {
+      const recordId = button.dataset.recordId;
+      const assetType = button.dataset.assetType;
+      const assetName = button.dataset.assetName;
+      if (confirm(`Delete ${assetName}? This cannot be undone.`)) {
+        void deleteInvestmentAsset(recordId, assetType);
+      }
     } else if (event.target.closest("[data-finance-dialog-action='close']")) {
       investmentDialog()?.close();
     }

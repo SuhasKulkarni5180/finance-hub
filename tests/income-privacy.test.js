@@ -334,16 +334,11 @@ test("monthly income and pending amounts follow salary allocation while history 
     { id: "previous income", amount: 200, transaction_date: "2026-11-10", direction: "credit", description: "previous income" },
     { id: "expense", amount: 100, transaction_date: "2026-12-10", direction: "debit", category: "fuel", description: "expense" }
   ] };
-  const card = (html, name) => html.match(new RegExp(`<article class="card metric-card"><span>${name}[^]*?</article>`))[0];
+  const card = (html, name) => html.match(new RegExp(`<article class="card metric-card">(?:(?!</article>)[^])*?<span>${name}</span>[^]*?</article>`))[0];
   try {
     await unlockIncome(async () => {}, "password");
-    setTransactionsMonth("latest");
-    let html = renderTransactions({ data });
-    assert.match(html, /value="2026-12" selected/);
-    assert.match(card(html, "Income"), /₹1,450/);
-
     setTransactionsMonth("2026-12");
-    html = renderTransactions({ data });
+    let html = renderTransactions({ data });
     assert.match(card(html, "Income"), /₹1,450/);
     assert.match(card(html, "Pending amount"), /₹1,350/);
     assert.match(html, /next salary/);

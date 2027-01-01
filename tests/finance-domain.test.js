@@ -1601,7 +1601,7 @@ test("bank account tabs remain available across months and show only bank transa
     assert.match(html, /To review <span class="badge">1<\/span>/);
   } finally {
     setTransactionsAccount(null);
-    setTransactionsMonth("latest");
+    setTransactionsMonth("current");
     setTransactionTab("classified");
   }
 });

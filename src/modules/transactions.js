@@ -11,7 +11,7 @@ import { formatTransactionDescription } from "../lib/transaction-description.js"
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
 import { getDemoQuickTransactions } from "./demo-quick-transactions.js";
 
-let selectedMonth = "latest";
+let selectedMonth = "current";
 let selectedTransactionAccount = null;
 let selectedTransactionTab = "classified";
 let transactionWorkspaceData = null;
@@ -648,14 +648,19 @@ export function renderTransactions({ data, demo }) {
     if (!splitAllocations.has(transaction.split_parent_id)) splitAllocations.set(transaction.split_parent_id, []);
     splitAllocations.get(transaction.split_parent_id).push(transaction);
   }
+  const today = localDate();
+  const currentMonth = today.slice(0, 7);
   const transactionMonths = allTransactions.map(transactionMonth).filter(Boolean);
-  const months = [...new Set([...transactionMonths, ...allTransactions.map(transactionCashflowMonth)].filter(Boolean))]
+  const months = [...new Set([currentMonth, ...transactionMonths, ...allTransactions.map(transactionCashflowMonth)].filter(Boolean))]
     .sort().reverse();
-  if (selectedMonth === "latest") selectedMonth = transactionMonths.sort().reverse()[0] || "all";
-  if (selectedMonth !== "all" && !months.includes(selectedMonth)) selectedMonth = "all";
-  const filtered = selectedMonth === "all"
+  let month = selectedMonth === "current" ? currentMonth : selectedMonth;
+  if (month !== "all" && !months.includes(month)) {
+    selectedMonth = "all";
+    month = "all";
+  }
+  const filtered = month === "all"
     ? allTransactions
-    : allTransactions.filter((transaction) => transactionMonth(transaction) === selectedMonth);
+    : allTransactions.filter((transaction) => transactionMonth(transaction) === month);
   const linkedQuickEntries = new Map(allTransactions.filter((transaction) => transaction.source === "quick"
     && transaction.statement_transaction_id).map((transaction) => [transaction.statement_transaction_id, transaction]));
   
@@ -678,19 +683,18 @@ export function renderTransactions({ data, demo }) {
   if (selectedTransactionAccount && !accountLabels.includes(selectedTransactionAccount)) {
     selectedTransactionAccount = null;
   }
-  const summaryTransactions = selectedMonth === "all" ? allTransactions
-    : allTransactions.filter((transaction) => transactionCashflowMonth(transaction) === selectedMonth);
+  const summaryTransactions = month === "all" ? allTransactions
+    : allTransactions.filter((transaction) => transactionCashflowMonth(transaction) === month);
   const summary = summarizeTransactions(summaryTransactions);
   const breakdowns = transactionBreakdowns(filtered, data);
   const { income, expenses, loanPayments, investmentContributions, protectionPremiums, cashOutflow } = summary;
   const net = income - cashOutflow;
   const options = [
-    `<option value="all" ${selectedMonth === "all" ? "selected" : ""}>All months</option>`,
-    ...months.map((month) => `<option value="${month}" ${selectedMonth === month ? "selected" : ""}>${escapeHtml(monthLabel(month))}</option>`)
+    `<option value="all" ${month === "all" ? "selected" : ""}>All months</option>`,
+    ...months.map((optionMonth) => `<option value="${optionMonth}" ${month === optionMonth ? "selected" : ""}>${escapeHtml(monthLabel(optionMonth))}</option>`)
   ].join("");
   const monthPicker = `<select class="range-select" id="transactions-month" aria-label="Filter transactions by month">${options}</select>`;
-  const today = localDate();
-  const reserveMonth = selectedMonth === "all" ? today.slice(0, 7) : selectedMonth;
+  const reserveMonth = month === "all" ? currentMonth : month;
   const reserve = calculateSalaryReserve(allTransactions, reserveMonth, today);
   const visibility = incomeVisibilityAttributes();
   const reserveMessage = !reserve ? "No salary recorded for this budget month."

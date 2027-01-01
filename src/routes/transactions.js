@@ -1077,7 +1077,7 @@ export function initializeTransactionRoutes() {
       deleteAllBankTransactions()
         .then((deleted) => {
           setTransactionsAccount(null);
-          setTransactionsMonth("latest");
+          setTransactionsMonth("current");
           setQuickMatchPage(0);
           document.dispatchEvent(new CustomEvent("financehub:refresh"));
           try {

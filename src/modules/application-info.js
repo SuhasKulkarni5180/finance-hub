@@ -97,13 +97,13 @@ export function renderFinancialHealthGuide(score = "") {
     ${score}
     <section class="card info-card">
       <h2>Overall score: 100 points</h2>
-      <p>The total is the sum of emergency fund (30), insurance protection (20), debt management (25), and investment discipline (25). When a component cannot be calculated, it contributes 0 and its message explains what is missing. The score is based on available data, not financial advice.</p>
+      <p>The total is the sum of emergency fund (30), insurance protection (20), debt management (25), and investment discipline (25). Proportional component scores are rounded down to one decimal place. When a component cannot be calculated, it contributes 0 and its message explains what is missing. The score is based on available data, not financial advice.</p>
       <p>Each component uses the same colours as the overall score, based on the percentage of its maximum points: below 10% dark red, 10% to below 30% red, 30% to below 50% yellow, 50% to below 70% light green, and 70% or more dark green.</p>
     </section>
     <section class="card info-card">
       <h2>Emergency fund: 30 points</h2>
       <p>Months covered = funds allocated to active emergency goals ÷ average monthly recorded salary. Funds linked to EPF and NPS are excluded. The average uses up to the latest three months with recorded salary, including the current month through today. Quick Add salary is counted in its selected budget month. At least one month of salary is needed when funds are present. Goals shows a suggested total of six times this average; it does not change your saved goal target.</p>
-      <ul><li>Less than 1 month: 0 points</li><li>1 to less than 3 months: 10 points</li><li>3 to less than 6 months: 20 points</li><li>6 months or more: 30 points</li></ul>
+      <p>Points = 30 × emergency funds ÷ six months of average salary, capped at 30. For example, three months earns 15 points.</p>
       <p>No emergency funds earns 0 points. Missing or invalid linked asset values prevent calculation.</p>
     </section>
     <section class="card info-card">
@@ -115,15 +115,15 @@ export function renderFinancialHealthGuide(score = "") {
       <h2>Debt management: 25 points</h2>
       <p>Without a salary recorded for this month, this component scores 0. Salary is counted through today in its budget month, including Quick Add or salary-classified statement transactions.</p>
       <p>For each liability with a positive EMI amount that is due through today, the app adds this month's linked EMI transactions through today and compares them with its recorded EMI amount. Missing or partial payments are listed by liability. Liabilities with no due date are included; a recorded next due date after today is not treated as missing.</p>
-      <ul><li>With salary recorded, all expected EMIs recorded in full, or no expected EMIs: 25 points</li><li>With salary recorded, one incomplete EMI and at least one fully recorded: 10 points</li><li>Without salary, two or more incomplete EMIs, or none fully recorded: 0 points</li></ul>
+      <p>With salary recorded, points = 25 × total recorded EMI payments ÷ total due EMI amounts. Each liability's payment is capped at its due amount, so overpaying one loan cannot make up for another. No expected EMIs earns 25 points.</p>
       <p>If salary data, transactions, or required EMI classifications are unavailable, the score cannot be calculated.</p>
     </section>
     <section class="card info-card">
       <h2>Investment discipline: 25 points</h2>
-      <p>For each active, under-target goal with a linked investment or a recorded Quick Add investment, the app checks for an investment contribution this month through today. Planned, uncommitted and emergency goals are included, as are linked savings accounts, RDs, FDs, mutual funds, stocks and retirement accounts.</p>
-      <p>One contribution to any investment assigned to a goal satisfies that goal, even if it has several investments. Quick Add investment entries count for their selected goal. When matched to a statement, the statement's investment classification and linked asset determine the goal.</p>
-      <ul><li>All required goals have contributions: 25 points</li><li>One goal missing a contribution: 18 points</li><li>Two or more goals missing contributions: 0 points</li></ul>
-      <p>No goal-linked investments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values or unavailable transaction links prevent calculation.</p>
+      <p>For each active, under-target goal with a linked investment or a recorded Quick Add investment, the app checks this month's contributions to non-retirement investments through today. For linked EPF and NPS accounts, it instead compares the latest saved balance with the preceding saved balance; an increase satisfies the goal even in later months. The previous saved value is captured when an existing retirement balance is updated, including by EPF passbook import.</p>
+      <p>Planned, uncommitted and emergency goals are included. One qualifying contribution or retirement balance increase satisfies its goal. Quick Add non-retirement investment entries count for their selected goal. When matched to a statement, the statement's investment classification and linked asset determine the goal.</p>
+      <p>Points = 25 × number of under-target goals meeting their check ÷ total eligible under-target goals. Each eligible goal has equal weight.</p>
+      <p>No goal-linked investments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values, unavailable transaction links, or an unavailable retirement balance comparison for an otherwise unmet goal prevent calculation. Existing balances are not backfilled; update a retirement balance to establish a comparison.</p>
     </section>`;
 }
 
@@ -134,11 +134,12 @@ export function renderSettings({ demo, data = {} }) {
   return `${pageHeading({ eyebrow: "Your workspace", title: "Settings", description: "Manage privacy, documents and access to your workspace." })}
     <div class="settings-grid">
       <section class="card info-card"><h2>Bank accounts</h2>
-        <p>Balances are entered manually. Quick Add salary increases the selected balance; other transactions do not update it automatically.</p>
+        <p>Set an opening date to track assigned transactions against the saved balance. Quick Add salary is already added to its selected account. Unassigned transactions and statement imports do not change balances.</p>
         ${demo ? "<p>Bank account management is available in your private workspace.</p>" : `
           ${accounts.length ? `<ul class="settings-bank-list">${accounts.map((account) => `<li><span>${escapeHtml(account.name)}: ${preciseMoney(account.balance)}</span>
             <span class="settings-actions"><button class="link-button" type="button" data-action="edit-bank-account" data-account-id="${escapeHtml(account.id)}" aria-label="Edit ${escapeHtml(account.name)}">Edit</button>
-            <button class="link-button" type="button" data-action="delete-bank-account" data-account-id="${escapeHtml(account.id)}" aria-label="Delete ${escapeHtml(account.name)}">Delete</button></span></li>`).join("")}</ul>` : "<p>No bank accounts added yet.</p>"}
+            <button class="link-button" type="button" data-action="delete-bank-account" data-account-id="${escapeHtml(account.id)}" aria-label="Delete ${escapeHtml(account.name)}">Delete</button>
+            ${account.balance_tracking_start_date ? `<span>Tracking from ${escapeHtml(account.balance_tracking_start_date)}</span>` : `<button class="link-button" type="button" data-action="start-bank-tracking" data-account-id="${escapeHtml(account.id)}">Set opening date</button>`}</span></li>`).join("")}</ul>` : "<p>No bank accounts added yet.</p>"}
           <p>Accounts linked to transactions, goals or document history cannot be deleted. Bank and account digits cannot be changed after statement verification or import.</p>
           <button class="secondary-button" type="button" data-action="add-bank-account">Add bank account</button>`}
       </section>
@@ -173,9 +174,17 @@ export function renderSettings({ demo, data = {} }) {
         <label class="form-field"><span>Bank</span><select name="institution" required><option value="">Choose a bank</option>${bankOptions}</select></label>
         <label class="form-field"><span>Last four account digits</span><input name="suffix" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
         <label class="form-field"><span>Current balance (₹)</span><input name="balance" type="number" min="0" step="0.01" inputmode="decimal" required></label>
-        <p class="statement-upload-note">Enter the current balance, including any salary already received. Only new Quick Add salary entries increase this amount. Bank and account digits cannot be changed after statement verification or import.</p>
+        <p class="statement-upload-note">Enter the bank balance, including any salary already received. When editing, enter the current available balance. Bank and account digits cannot be changed after statement verification or import.</p>
         <p class="finance-dialog-error" role="alert" hidden></p>
         <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-bank-account">Cancel</button><button class="primary-button" type="submit">Save account</button></div>
+      </form>
+    </dialog><dialog class="finance-dialog" id="bank-tracking-dialog" aria-labelledby="bank-tracking-title">
+      <form class="finance-dialog-form" id="bank-tracking-form">
+        <div class="finance-dialog-header"><h2 id="bank-tracking-title">Set opening date</h2></div>
+        <p>The saved balance is the opening balance. Choose the date from which you will assign transactions not already included in that balance. Salary already added to the balance must not be assigned again. The opening date cannot be changed after setup.</p>
+        <label class="form-field"><span>Opening date</span><input name="start_date" type="date" required></label>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-bank-tracking">Cancel</button><button class="primary-button" type="submit">Start tracking</button></div>
       </form>
     </dialog><dialog class="finance-dialog" id="section-reset-dialog" aria-labelledby="section-reset-title">
       <form class="finance-dialog-form" id="section-reset-form">

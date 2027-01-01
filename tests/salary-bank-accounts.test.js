@@ -112,3 +112,120 @@ test("salary balances are owner-scoped, atomic, reversible and compatible with r
     await db.close();
   }
 });
+
+test("assigned transactions adjust the selected bank once and can be reconciled or reversed", async () => {
+  const db = new PGlite();
+  const owner = "00000000-0000-4000-8000-000000000001";
+  const other = "00000000-0000-4000-8000-000000000002";
+  try {
+    await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth; create table auth.users(id uuid primary key, raw_user_meta_data jsonb);
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      grant usage on schema auth to authenticated;
+      grant execute on function auth.uid() to authenticated;`);
+    const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter((name) => name.endsWith(".sql")).sort();
+    for (const migration of migrations) await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    const create = async (bank, suffix, balance) => (await db.query(
+      "select public.save_manual_bank_account(null,$1,$2,$3,null) as id", [bank, suffix, balance]
+    )).rows[0].id;
+    const first = await create("HDFC Bank", "1234", 1000);
+    const second = await create("ICICI Bank", "5678", 500);
+    const balance = async (id) => Number((await db.query("select balance from public.financial_accounts where id=$1", [id])).rows[0].balance);
+    const start = (id, value) => db.query("select public.start_bank_balance_tracking($1,'2020-01-01',$2)", [id, value]);
+    await assert.rejects(start(first, 999), /changed/);
+    await start(first, 1000);
+    await start(second, 500);
+    await assert.rejects(start(first, 1000), /already enabled/);
+    const insertQuick = (kind, category, amount, account, date = "2020-01-10") => db.query(`insert into public.quick_transactions
+      (user_id,transaction_date,amount,transaction_type,category,note,balance_account_id)
+      values ($1,$2,$3,$4,$5,'Synthetic',$6) returning id`, [owner, date, amount, kind, category, account]);
+    const assign = (kind, id, account) => db.query("select public.assign_transaction_bank($1,$2,$3)", [kind, id, account]);
+    await assert.rejects(insertQuick("expense", "fuel", 1, first, "2019-12-31"), /before this account/);
+    await assert.rejects(insertQuick("expense", "fuel", 5000, first), /insufficient balance/);
+    const expense = (await insertQuick("expense", "fuel", 200, first)).rows[0].id;
+    assert.equal(await balance(first), 800);
+    await assign("quick", expense, second);
+    assert.equal(await balance(first), 1000);
+    assert.equal(await balance(second), 300);
+    await assign("quick", expense, null);
+    assert.equal(await balance(second), 500);
+    await assign("quick", expense, second);
+    const income = (await insertQuick("income", "bonus", 50, first)).rows[0].id;
+    assert.equal(await balance(first), 1050);
+    await db.query("delete from public.quick_transactions where id=$1", [income]);
+    assert.equal(await balance(first), 1000);
+    const statement = (await db.query(`insert into public.bank_transactions
+      (user_id,financial_account_id,account_label,transaction_date,description,direction,amount,transaction_classification,category,dedupe_key)
+      values ($1,$2,'ICICI Bank - 5678','2020-01-10','Fuel','debit',200,'expense','fuel',repeat('a',64)) returning id`,
+    [owner, second])).rows[0].id;
+    await db.query("select public.link_quick_statement($1,$2)", [expense, statement]);
+    assert.equal(await balance(second), 300);
+    await assert.rejects(assign("statement", statement, second), /already affects/);
+    await assign("quick", expense, null);
+    await assign("statement", statement, second);
+    assert.equal(await balance(second), 300);
+    await assert.rejects(assign("quick", expense, first), /Both entries affect/);
+    await db.query("delete from public.quick_transactions where id=$1", [expense]);
+    assert.equal(await balance(second), 300);
+    await db.query("delete from public.bank_transactions where id=$1", [statement]);
+    assert.equal(await balance(second), 500);
+    const untracked = (await insertQuick("expense", "fuel", 100, null)).rows[0].id;
+    await assign("quick", untracked, first);
+    assert.equal(await balance(first), 900);
+    await db.query("delete from public.quick_transactions where id=$1", [untracked]);
+    assert.equal(await balance(first), 1000);
+    await assert.rejects(db.query("select public.assign_transaction_bank('quick',$1,$2)", [untracked, first]), /not found/);
+    const salary = (await db.query(`insert into public.quick_transactions
+      (user_id,transaction_date,amount,transaction_type,category,budget_month,note,salary_account_id)
+      values ($1,'2020-01-10',100,'income','salary','2020-01-01','Salary',$2) returning id`, [owner, first])).rows[0].id;
+    const salaryStatement = (await db.query(`insert into public.bank_transactions
+      (user_id,financial_account_id,account_label,transaction_date,description,direction,amount,transaction_classification,dedupe_key)
+      values ($1,$2,'HDFC Bank - 1234','2020-01-10','Salary','credit',100,'income',repeat('b',64)) returning id`,
+    [owner, first])).rows[0].id;
+    await db.query("select public.link_quick_statement($1,$2)", [salary, salaryStatement]);
+    await assert.rejects(assign("statement", salaryStatement, first), /already affects/);
+    assert.equal(await balance(first), 1100);
+    await db.query("delete from public.quick_transactions where id=$1", [salary]);
+    await db.query("delete from public.bank_transactions where id=$1", [salaryStatement]);
+    assert.equal(await balance(first), 1000);
+    const wrongAccount = (await insertQuick("expense", "fuel", 20, first)).rows[0].id;
+    const otherStatement = (await db.query(`insert into public.bank_transactions
+      (user_id,financial_account_id,account_label,transaction_date,description,direction,amount,transaction_classification,category,dedupe_key)
+      values ($1,$2,'ICICI Bank - 5678','2020-01-10','Fuel','debit',20,'expense','fuel',repeat('c',64)) returning id`,
+    [owner, second])).rows[0].id;
+    await assert.rejects(db.query("select public.link_quick_statement($1,$2)", [wrongAccount, otherStatement]), /different bank accounts/);
+    await assert.rejects(assign("statement", otherStatement, first), /imported bank account/);
+    await db.query("delete from public.quick_transactions where id=$1", [wrongAccount]);
+    await db.query("delete from public.bank_transactions where id=$1", [otherStatement]);
+    const ownerExpense = (await insertQuick("expense", "fuel", 20, null)).rows[0].id;
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [other]);
+    await db.exec("set role authenticated");
+    const otherOwnerAccount = await create("ICICI Bank", "9999", 100);
+    await start(otherOwnerAccount, 100);
+    await assert.rejects(assign("quick", ownerExpense, otherOwnerAccount), /not found/);
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    await assert.rejects(insertQuick("expense", "fuel", 20, otherOwnerAccount), /opening date/);
+    await db.query("delete from public.quick_transactions where id=$1", [ownerExpense]);
+    const empty = await create("Axis Bank", "4444", 0);
+    await start(empty, 0);
+    await insertQuick("income", "bonus", 1000, empty);
+    await insertQuick("expense", "fuel", 1000, empty);
+    assert.equal(await balance(empty), 0);
+    assert.equal((await db.query("select public.reset_user_transactions($1) as n", [owner])).rows[0].n, 2);
+    assert.equal(await balance(empty), 0);
+    await insertQuick("income", "bonus", 100, first);
+    await db.query("select public.update_manual_bank_account($1,'HDFC Bank','1234',0,1100,'HDFC Bank - 1234')", [first]);
+    await db.query("select public.reset_financial_data($1)", [owner]);
+    assert.equal((await db.query("select count(*)::int as n from public.financial_accounts")).rows[0].n, 0);
+  } finally {
+    await db.close();
+  }
+});

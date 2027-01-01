@@ -1,6 +1,7 @@
 import { getAuthenticatedUserId, getWorkspaceData, isDemoMode, showToast } from "../app.js";
-import { clearFinancialSection, deleteManualBankAccount, resetFinancialData, saveManualBankAccount } from "../services/finance.js";
+import { clearFinancialSection, deleteManualBankAccount, resetFinancialData, saveManualBankAccount, startBankBalanceTracking } from "../services/finance.js";
 import { isBankAssetAccount } from "../models/finance.js";
+import { localDate } from "../models/quick-transaction.js";
 import { clearableSections } from "../modules/application-info.js";
 
 let busy = false;
@@ -8,12 +9,31 @@ let expectedUserId = null;
 let bankBusy = false;
 let bankEdit = null;
 let bankUserId = null;
+let trackingAccount = null;
 let selectedSection = null;
 
 export function initializeSettingsRoutes() {
   document.addEventListener("click", (event) => {
     const action = event.target.closest("[data-action]")?.dataset.action;
     const bankDialog = document.querySelector("#bank-account-dialog");
+    const trackingDialog = document.querySelector("#bank-tracking-dialog");
+    if (action === "start-bank-tracking" && trackingDialog && !bankBusy && !isDemoMode()) {
+      bankUserId = getAuthenticatedUserId();
+      if (!bankUserId) return showToast("Sign in to manage bank accounts.");
+      const id = event.target.closest("[data-action]").dataset.accountId;
+      trackingAccount = (getWorkspaceData()?.accounts || []).find((account) => account.id === id && isBankAssetAccount(account));
+      if (!trackingAccount) return showToast("The bank account is no longer available.");
+      const form = trackingDialog.querySelector("form");
+      form.reset();
+      form.elements.start_date.max = localDate();
+      form.querySelector(".finance-dialog-error").hidden = true;
+      trackingDialog.showModal();
+      return;
+    }
+    if (action === "cancel-bank-tracking" && trackingDialog && !bankBusy) {
+      trackingDialog.close();
+      return;
+    }
     if (["add-bank-account", "edit-bank-account"].includes(action) && bankDialog && !bankBusy && !isDemoMode()) {
       bankUserId = getAuthenticatedUserId();
       if (!bankUserId) return showToast("Sign in to manage bank accounts.");
@@ -101,10 +121,42 @@ export function initializeSettingsRoutes() {
     if (event.target.id === "financial-reset-dialog" && busy) event.preventDefault();
     if (event.target.id === "section-reset-dialog" && busy) event.preventDefault();
     if (event.target.id === "bank-account-dialog" && bankBusy) event.preventDefault();
+    if (event.target.id === "bank-tracking-dialog" && bankBusy) event.preventDefault();
   }, true);
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
+    if (form.id === "bank-tracking-form") {
+      event.preventDefault();
+      if (bankBusy) return;
+      const errorElement = form.querySelector(".finance-dialog-error");
+      if (isDemoMode() || getAuthenticatedUserId() !== bankUserId || !trackingAccount) {
+        errorElement.textContent = "Your session changed. Sign in and try again.";
+        errorElement.hidden = false;
+        return;
+      }
+      if (!window.confirm("Use the saved balance as the opening balance? Assign only transactions not already included in it.")) return;
+      bankBusy = true;
+      errorElement.hidden = true;
+      const buttons = form.querySelectorAll("button");
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        await startBankBalanceTracking(trackingAccount, form.elements.start_date.value, bankUserId);
+        form.closest("dialog").close();
+        if (getAuthenticatedUserId() === bankUserId) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Bank balance tracking started.");
+        }
+      } catch (error) {
+        console.error("Could not start bank balance tracking:", error);
+        errorElement.textContent = error.message || "Could not start bank balance tracking.";
+        errorElement.hidden = false;
+      } finally {
+        bankBusy = false;
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+      return;
+    }
     if (form.id === "bank-account-form") {
       event.preventDefault();
       if (bankBusy) return;

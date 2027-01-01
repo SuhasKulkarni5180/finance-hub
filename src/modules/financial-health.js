@@ -13,11 +13,12 @@ function scoreColor(score) {
 
 export function renderFinancialHealth(health, { demo = false, showGuideLink = true } = {}) {
   const rows = health.parts.map((part) => {
-    const points = part.score === null ? 0 : part.score;
-    const score = `${points} / ${part.max}`;
-    const color = scoreColor(points / part.max * 100);
+    const unavailable = part.score === null && part.displayUnavailable;
+    const points = part.score ?? 0;
+    const score = unavailable ? `N/A / ${part.max}` : `${points} / ${part.max}`;
+    const color = unavailable ? "" : scoreColor(points / part.max * 100);
     return `<div class="health-score-row" title="${escapeHtml(part.detail)}">
-      <span>${escapeHtml(part.label)}</span><div class="health-score-result"><strong class="health-score--${color}">${escapeHtml(score)}</strong>${part.hint ? `<small>${escapeHtml(part.hint)}</small>` : ""}</div>
+      <span>${escapeHtml(part.label)}</span><div class="health-score-result"><strong${color ? ` class="health-score--${color}"` : ""}>${escapeHtml(score)}</strong>${part.hint ? `<small>${escapeHtml(part.hint)}</small>` : ""}</div>
     </div>`;
   }).join("");
   const percentage = health.score === null ? 0 : Math.max(0, Math.min(100, health.score));

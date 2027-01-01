@@ -57,6 +57,38 @@ test("settings exposes bank account controls without exposing them in demo mode"
   assert.doesNotMatch(demo, /data-action="(?:edit|delete)-bank-account"/);
 });
 
+test("bank tracking exposes opening setup and transaction assignments without assigning salary twice", () => {
+  const accounts = [
+    { id: "bank", name: "Tracked Bank", account_type: "savings_account", balance_type: "asset", balance: 800, balance_tracking_start_date: "2020-01-01" },
+    { id: "new", name: "New Bank", account_type: "bank", balance_type: "asset", balance: 100, balance_tracking_start_date: null }
+  ];
+  const transactions = [
+    { id: "expense", source: "quick", transaction_type: "expense", quick_category: "fuel", description: "Fuel",
+      transaction_date: "2020-01-10", direction: "debit", amount: 200, category: "fuel", balance_account_id: "bank" },
+    { id: "salary", source: "quick", transaction_type: "income", quick_category: "salary", description: "Salary",
+      transaction_date: "2020-01-10", direction: "credit", amount: 100, salary_account_id: "bank" },
+    { id: "statement", transaction_date: "2020-01-10", direction: "debit", amount: 20,
+      account_label: "Tracked Bank", description: "Shop", category: "fuel" }
+  ];
+  const data = { accounts, transactions, holdings: [], retirementAccounts: [], goalAssetValues: [], goals: [], liabilities: [] };
+  const settings = renderSettings({ demo: false, data });
+  assert.match(settings, /Tracked Bank: ₹800/);
+  assert.match(settings, /Tracking from 2020-01-01/);
+  assert.match(settings, /data-action="start-bank-tracking" data-account-id="new"/);
+  assert.match(renderInvestments({ demo: false, data }), /TRACKED BANK[\s\S]*?<td>₹800<\/td>/);
+  setTransactionsMonth("all");
+  try {
+    const expenses = renderTransactions({ demo: false, data });
+    assert.match(expenses, /data-balance-transaction="expense" data-balance-kind="quick">Change bank assignment/);
+    assert.match(expenses, /data-balance-transaction="statement" data-balance-kind="statement">Assign bank account/);
+    assert.doesNotMatch(expenses, /data-balance-transaction="salary"/);
+    assert.match(expenses, /<option value="bank">Tracked Bank · from 2020-01-01<\/option>/);
+    assert.doesNotMatch(expenses, /<option value="new">New Bank · from/);
+  } finally {
+    setTransactionsMonth("current");
+  }
+});
+
 test("goal dates are optional, editable and shown without inventing legacy start dates", () => {
   resetDemoGoals();
   try {

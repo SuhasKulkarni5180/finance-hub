@@ -103,6 +103,18 @@ export async function deleteManualBankAccount(account, expectedUserId) {
   if (error) throw error;
 }
 
+export async function startBankBalanceTracking(account, startDate, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("start_bank_balance_tracking", {
+    p_account_id: account.id, p_start_date: startDate, p_expected_balance: account.balance
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Bank balance tracking requires the latest database migration.");
+  }
+  if (error) throw error;
+}
+
 export const listProtectionPolicies = () => listOwned("protection_policies");
 export const createProtectionPolicy = (values) => createOwned("protection_policies", values);
 export const updateProtectionPolicy = (id, values) => updateOwned("protection_policies", id, values);
@@ -293,6 +305,15 @@ export const createRetirementAccount = (values) => createOwned("retirement_accou
 export const updateRetirementAccount = (id, values) => updateOwned("retirement_accounts", id, values);
 export const deleteRetirementAccount = (id) => deleteOwned("retirement_accounts", id);
 
+async function loadRetirementBalanceComparisons() {
+  try {
+    return { available: true, rows: await listOwned("retirement_balance_comparisons", "recorded_at") };
+  } catch (error) {
+    if (error?.code === "42P01" || error?.code === "PGRST205") return { available: false, rows: [] };
+    throw error;
+  }
+}
+
 export const listMonthlyCashflow = () => listOwned("monthly_cashflow", "period_start");
 export const createMonthlyCashflow = (values) => createOwned("monthly_cashflow", values);
 export const updateMonthlyCashflow = (id, values) => updateOwned("monthly_cashflow", id, values);
@@ -354,6 +375,7 @@ export async function loadFinanceWorkspace() {
     goals,
     holdings,
     retirementAccounts,
+    retirementBalanceState,
     savedCashflow,
     protectionPolicies,
     liabilities,
@@ -367,6 +389,7 @@ export async function loadFinanceWorkspace() {
     listFinancialGoals(),
     listInvestmentHoldings(),
     listRetirementAccounts(),
+    loadRetirementBalanceComparisons(),
     listMonthlyCashflow(),
     listProtectionPolicies(),
     listLiabilities(),
@@ -411,6 +434,8 @@ export async function loadFinanceWorkspace() {
     goals: enrichedGoals,
     holdings,
     retirementAccounts,
+    retirementBalanceComparisons: retirementBalanceState.rows,
+    retirementBalanceComparisonsAvailable: retirementBalanceState.available,
     cashflow: buildMonthlyCashflow(transactionState.transactions, savedCashflow),
     protectionPolicies,
     liabilities,

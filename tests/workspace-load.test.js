@@ -744,14 +744,17 @@ test("loads linked goals without depending on the removed health settings", asyn
       goal_asset_values: [{ id: "asset-1", financial_account_id: "account-1", asset_type: "savings_account", current_value: 100000 }],
       asset_allocations: [{ goal_id: "goal-1", goal_asset_id: "asset-1", allocation_percent: 100 }],
       bank_transactions: transactions,
+      retirement_balance_comparisons: [{ retirement_account_id: "epf", previous_balance: 100, current_balance: 150 }],
       protection_policies: [{ category: "term_insurance", coverage_amount: 13000000 }]
     };
     const writes = [];
     const accessedTables = [];
+    let comparisonError = null;
     client.from = (table) => {
       accessedTables.push(table);
       let columns;
-      const result = () => ({ data: table === "profiles" || columns === "*" ? records[table] ?? [] : [], error: null });
+      const result = () => ({ data: table === "profiles" || columns === "*" ? records[table] ?? [] : [],
+        error: table === "retirement_balance_comparisons" ? comparisonError : null });
       const query = {
         select(value) { columns = value; return this; },
         eq() { return this; },
@@ -770,9 +773,17 @@ test("loads linked goals without depending on the removed health settings", asyn
     assert.equal(workspace.goals[0].name, "Synthetic goal");
     assert.equal(workspace.goals[0].current_amount, 100000);
     assert.equal(workspace.goals[0].linked_assets[0].id, "asset-1");
+    assert.equal(workspace.retirementBalanceComparisonsAvailable, true);
+    assert.equal(workspace.retirementBalanceComparisons[0].current_balance, 150);
     assert.match(renderDashboard({ demo: false, data: workspace }), /Synthetic Goal/);
     assert.equal(writes.some((item) => item.table === "financial_health_snapshots"), false);
     assert.equal(accessedTables.some((table) => table.startsWith("financial_health_")), false);
+    comparisonError = { code: "PGRST205", message: "Table not found" };
+    const withoutMigration = await loadFinanceWorkspace();
+    assert.equal(withoutMigration.retirementBalanceComparisonsAvailable, false);
+    assert.deepEqual(withoutMigration.retirementBalanceComparisons, []);
+    comparisonError = Object.assign(new Error("Unexpected database failure"), { code: "OTHER" });
+    await assert.rejects(loadFinanceWorkspace(), /Unexpected database failure/);
   } finally {
     await server.close();
     if (originalUrl === undefined) delete process.env.VITE_SUPABASE_URL;

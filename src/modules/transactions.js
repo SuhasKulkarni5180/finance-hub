@@ -468,6 +468,7 @@ function findPossibleDuplicateStatements(transactions, splitAllocations) {
 function renderTransactionsTable(transactions, liabilities, accounts, holdings, retirementAccounts, goals, retirementAvailable, selectedAccountLabel, incomeCategoriesAvailable = true, linkedQuickEntries = new Map(), splitAllocations = new Map(), possibleDuplicates = new Set(), isIrrelevant = false, showQuickDetails = false) {
   const choices = investmentAssets(accounts, holdings, retirementAccounts, retirementAvailable);
   const privateIncome = (value, placeholder) => sensitiveIncome(value, placeholder, { respectVisibility: true });
+  const bankAction = (transaction) => transaction.salary_account_id ? "" : `<button type="button" class="transaction-menu-item" data-balance-transaction="${escapeHtml(transaction.id)}" data-balance-kind="${transaction.source === "quick" ? "quick" : "statement"}">${transaction.balance_account_id ? "Change bank assignment" : "Assign bank account"}</button>`;
   const rows = transactions.map((transaction) => {
     const amount = Number(transaction.amount);
     const accountLabel = transactionAccountLabel(transaction);
@@ -481,7 +482,7 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       const type = String(transaction.transaction_type || "");
       const detail = `${type.charAt(0).toUpperCase()}${type.slice(1)} · ${transaction.description}${subcategory ? ` · ${subcategory}` : ""}${goal ? ` · ${formatGoalName(goal.name)}` : ""}${transaction.budget_month ? ` · Budget ${transaction.budget_month.slice(0, 7)}` : ""}`;
       const description = transaction.note ? `${transaction.description} · ${transaction.note}` : transaction.description;
-      const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown"><button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
+      const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${bankAction(transaction)}<button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
       return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}</td><td class="${color}">${isCredit ? privateIncome(detail) : escapeHtml(detail)}</td>${showQuickDetails ? "<td>—</td><td>—</td>" : ""}<td>${actionsMenu}</td><td class="${color || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
     }
     const investmentAsset = choices.find((asset) => asset.choice === investmentChoice(transaction));
@@ -562,10 +563,12 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
     const matchButton = showQuickDetails && !linkedQuick && !transaction.split_parent_id && !hasSplit
       ? `<button class="link-button" type="button" data-find-quick-match="statement" data-match-id="${escapeHtml(transaction.id)}">Find match</button>` 
       : "";
-    const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${canEdit ? `<button type="button" class="transaction-menu-item transaction-edit-button" data-action="toggle-transaction-classification" data-transaction-id="${escapeHtml(transaction.id)}">Edit</button>` : ""}<button type="button" class="transaction-menu-item" data-transaction-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
+    const balanceEntry = linkedQuick?.balance_account_id || linkedQuick?.salary_account_id ? linkedQuick : transaction;
+    const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${canEdit ? `<button type="button" class="transaction-menu-item transaction-edit-button" data-action="toggle-transaction-classification" data-transaction-id="${escapeHtml(transaction.id)}">Edit</button>` : ""}${!transaction.split_parent_id ? bankAction(balanceEntry) : ""}<button type="button" class="transaction-menu-item" data-transaction-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
     const linkedInfo = linkedQuick
       ? `${unlinkButton} ${actionsMenu}`
-      : transaction.split_parent_id || hasSplit ? `—`
+      : hasSplit ? `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${bankAction(transaction)}</div></details>`
+        : transaction.split_parent_id ? `—`
         : `${matchButton} ${actionsMenu}`;
     return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}</td><td><div class="transaction-classification"><div class="transaction-classification-display${linkedColor ? ` quick-type-label ${linkedColor}` : ""}">${classification}</div>${canEdit ? editor : ""}</div></td>${quickDetails}<td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${linkedColor || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
   });
@@ -883,6 +886,15 @@ export function renderTransactions({ data, demo }) {
         </div>
       </div>
     </div>
+    <dialog class="finance-dialog" id="transaction-bank-dialog" aria-labelledby="transaction-bank-title">
+      <form class="finance-dialog-form" id="transaction-bank-form">
+        <div class="finance-dialog-header"><h2 id="transaction-bank-title">Assign bank account</h2></div>
+        <p>Only assign this transaction if it is not already included in the opening balance. Matched entries count once. Unassigned transactions do not change bank balances.</p>
+        <label class="form-field"><span>Bank account</span><select name="account_id"><option value="">Not assigned</option>${(data.accounts || []).filter((account) => isBankAssetAccount(account) && account.balance_tracking_start_date).map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)} · from ${escapeHtml(account.balance_tracking_start_date)}</option>`).join("")}</select></label>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-transaction-bank">Cancel</button><button class="primary-button" type="submit">Save assignment</button></div>
+      </form>
+    </dialog>
   </div>`;
 }
 

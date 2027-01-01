@@ -3,6 +3,8 @@ import { getInvestmentAssetRecords, getLiquidAssetRecords } from "../models/fina
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 import { getDemoInvestmentData } from "./demo-investments.js";
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
+import { incomePrivacyButton, sensitiveIncome } from "../lib/income-privacy.js";
+import { getTransactionsPeriodSummary } from "./transactions.js";
 
 const demoHoldings = [
   { name: "HDFC Bank", symbol: "HDFCBANK", quantity: 42, average_price: 1533.81, current_price: 1734.29, holding_type: "equity", source: "zerodha" },
@@ -225,9 +227,9 @@ function renderInvestmentPage(data, demo) {
   const invested = calculations.reduce((sum, entry) => sum + entry.cost, 0);
   const totalPnl = holdingsValue - invested;
   const returnPercent = invested > 0 ? (totalPnl / invested * 100).toFixed(1) : "0.0";
-  const holdingRows = calculations.map(({ holding, units, value, pnl }) => {
+  const holdingRows = calculations.map(({ holding, units, cost, value, pnl }) => {
     const archived = isInvestmentLinkedToArchivedGoal(`holding:${holding.id}`, data.goals || []);
-    return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td>${escapeHtml(formatInvestmentName(holding.name))}<br><span class="table-secondary">${escapeHtml(holding.symbol)}${archived ? " · Archived Goal" : ""}</span></td><td>${escapeHtml(holdingTypeLabel(holding))}</td><td>${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 4 }).format(units)}</td><td>${money(value)}</td><td class="${pnl >= 0 ? "positive-text" : "negative-text"}">${pnl >= 0 ? "+" : "−"}${money(Math.abs(pnl))}</td></tr>`;
+    return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td>${escapeHtml(formatInvestmentName(holding.name))}<br><span class="table-secondary">${escapeHtml(holding.symbol)}${archived ? " · Archived Goal" : ""}</span></td><td>${escapeHtml(holdingTypeLabel(holding))}</td><td>${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 4 }).format(units)}</td><td>${money(cost)}</td><td>${money(value)}</td><td class="${pnl >= 0 ? "positive-text" : "negative-text"}">${pnl >= 0 ? "+" : "−"}${money(Math.abs(pnl))}</td></tr>`;
   });
   const brokerageAccounts = demo ? [] : data.accounts.filter((account) => account.account_type === "brokerage");
   const zerodhaLinked = brokerageAccounts.some((account) => account.provider === "zerodha");
@@ -253,6 +255,13 @@ function renderInvestmentPage(data, demo) {
   const totalAssetValue = assets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
   const assetCount = assets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
   const assetCaption = assetCount === 0 ? "No assets" : `${assetCount} tracked ${assetCount === 1 ? "asset" : "assets"}`;
+  const pendingAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false
+    && data.transactionClassificationsAvailable !== false;
+  const period = !demo && pendingAvailable ? getTransactionsPeriodSummary(data.transactions || []) : null;
+  const pending = period ? period.summary.income - period.summary.cashOutflow : null;
+  const pendingDisplay = demo ? "" : period
+    ? `<p class="subheading" data-liquid-pending>Combined Expenses pending amount · ${escapeHtml(period.label)}: <strong>${sensitiveIncome(money(pending), "₹ ••••••")}</strong> ${incomePrivacyButton()}<br><small>Recorded income minus outflows across accounts; not an individual bank balance.</small></p>`
+    : '<p class="subheading" data-liquid-pending>Combined Expenses pending amount is unavailable because transaction data is unavailable.</p>';
   const descriptor = demo
     ? "Illustrative holdings and returns. Connect Zerodha or add investments in your private workspace."
     : "Track savings, deposits, mutual funds, and stocks. Savings accounts can be kept without a goal. Retirement accounts are shown separately in Retirement.";
@@ -273,8 +282,8 @@ function renderInvestmentPage(data, demo) {
       metricCard("Broker returns", `${totalPnl >= 0 ? "+" : "−"}${money(Math.abs(totalPnl))}`, `${totalPnl >= 0 ? "↗" : "↘"} ${returnPercent}% on synced holdings`)
     ])}
     ${!demo && investmentAssets.length ? `<section class="card">${sectionTitle("All assets & goals")}${dataTable(["ASSET", "CURRENT VALUE", "GOAL ASSIGNMENT", "MANAGE"], allAssetsRows, "No assets added yet.")}</section>` : ""}
-    <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${liquidAssets.length || demo ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No liquid assets. Bank accounts appear here. Goal-linked investments appear in their respective goal sections.</p></div>'}</section>
-    <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
+    <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${pendingDisplay}${liquidAssets.length || demo ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No liquid assets. Bank accounts appear here. Goal-linked investments appear in their respective goal sections.</p></div>'}</section>
+    <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "INVESTED VALUE", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
     ${demo ? "" : `<section class="card">${sectionTitle("Brokerage accounts")}${dataTable(["ACCOUNT", "SOURCE", "BALANCE"], accountRows, "No linked brokerage accounts saved yet.")}</section>`}
     ${demo ? `<section class="card demo-deposits">${sectionTitle("Sample deposits funding goals", '<span class="sample-label">Sample data</span>')}
       <p class="subheading">These illustrative deposits are linked to sample goals. In your private workspace, goal-linked investments appear in the Goals section. Sign in to manage your own assets and goal allocations.</p>

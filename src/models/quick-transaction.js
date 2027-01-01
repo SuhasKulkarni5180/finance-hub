@@ -19,6 +19,16 @@ export const quickSubcategories = {
   "protection:vehicle_insurance": [["car", "Car"], ["bike", "Bike"]]
 };
 
+export function eligibleBrokerHoldings(goalId, category, goals = [], holdings = []) {
+  const goal = goals.find((item) => item.id === goalId && item.status === "active");
+  if (!goal) return [];
+  const type = category === "stock" ? "equity" : ["mutual_fund", "sip"].includes(category) ? "mutual_fund" : null;
+  if (!type) return [];
+  const ids = new Set((goal.linked_assets || []).map((asset) => asset.investment_holding_id).filter(Boolean));
+  return holdings.filter((holding) => ids.has(holding.id) && holding.holding_type === type
+    && ["zerodha", "zerodha_coin"].includes(holding.source));
+}
+
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

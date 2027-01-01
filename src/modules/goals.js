@@ -1,5 +1,5 @@
 import { dataTable, escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isEmergencyGoal, isGoalAchieved, validateGoalDates } from "../models/goals.js";
+import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isEmergencyGoal, isGoalAchieved, pendingGoalEstimate, validateGoalDates } from "../models/goals.js";
 import { emergencySalaryBasis } from "../models/financial-health.js";
 import { localDate } from "../models/quick-transaction.js";
 import { incomePrivacyButton, sensitiveIncome } from "../lib/income-privacy.js";
@@ -228,12 +228,14 @@ function goalSummaryCard(goal, contributions, salaryBasis) {
   const name = escapeHtml(formatGoalName(goal.name));
   const archived = goal.status === "archived";
   const achieved = isGoalAchieved(goal);
+  const pendingEstimate = pendingGoalEstimate(goal);
+  const estimatedAchieved = !achieved && pendingEstimate > 0 && metrics.current >= metrics.target;
   const category = goalCategoryLabels[goal.category] || goal.category || "Uncategorized";
   const icon = ["house", "house_purchase"].includes(goal.category) ? icons.home
     : ["education", "child_education"].includes(goal.category) ? goalCategoryIcons.education
       : ["vehicle", "car", "car_purchase"].includes(goal.category) ? goalCategoryIcons.vehicle
         : ["emergency", "emergency_fund"].includes(goal.category) ? icons.cash : icons.target;
-  const forecast = metrics.schedule === "Complete" ? "Target reached" : metrics.projectedCompletion || "Insufficient history";
+  const forecast = metrics.schedule === "Complete" ? (estimatedAchieved ? "Estimated target reached" : "Target reached") : metrics.projectedCompletion || "Insufficient history";
   const nonBankAssets = metrics.linkedAssets.filter((asset) => !["bank", "savings_account", "current_account"].includes(asset.asset_type));
   const linkedAssets = nonBankAssets.length
     ? `<ul class="goal-asset-list">${nonBankAssets.map((asset) => `<li><span><strong>${escapeHtml(formatInvestmentName(asset.asset_name))}</strong><small>${escapeHtml(assetTypeLabels[asset.asset_type] || asset.asset_type)} · ${Number(asset.allocation_percent)}% allocated</small></span><strong>${preciseMoney(asset.contribution_value)}</strong></li>`).join("")}</ul>`
@@ -267,6 +269,7 @@ function goalSummaryCard(goal, contributions, salaryBasis) {
         <div><strong>${metrics.progressPercent}%</strong><span>Progress</span></div>
       </div>
       <div class="goal-card-progress">${progressBar(metrics.progressPercent)}<strong>${metrics.progressPercent}%</strong></div>
+      ${pendingEstimate > 0 ? `<p class="statement-upload-note">${estimatedAchieved ? "Estimated target reached. " : ""}Includes a broker estimate; check the actual value after syncing.</p>` : ""}
       ${recommendation}
       <div class="goal-card-footer"><span aria-hidden="true">${icons.wealth}</span>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</div>
       ${dates}

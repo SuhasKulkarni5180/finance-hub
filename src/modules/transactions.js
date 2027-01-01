@@ -467,11 +467,25 @@ function findPossibleDuplicateStatements(transactions, splitAllocations) {
 
 function renderTransactionsTable(transactions, liabilities, accounts, holdings, retirementAccounts, goals, retirementAvailable, selectedAccountLabel, incomeCategoriesAvailable = true, linkedQuickEntries = new Map(), splitAllocations = new Map(), possibleDuplicates = new Set(), isIrrelevant = false, showQuickDetails = false) {
   const choices = investmentAssets(accounts, holdings, retirementAccounts, retirementAvailable);
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
   const privateIncome = (value, placeholder) => sensitiveIncome(value, placeholder, { respectVisibility: true });
   const bankAction = (transaction) => transaction.salary_account_id ? "" : `<button type="button" class="transaction-menu-item" data-balance-transaction="${escapeHtml(transaction.id)}" data-balance-kind="${transaction.source === "quick" ? "quick" : "statement"}">${transaction.balance_account_id ? "Change bank assignment" : "Assign bank account"}</button>`;
+  const estimateAction = (quick) => {
+    if (!quick || quick.transaction_type !== "investment" || !["mutual_fund", "sip", "stock"].includes(quick.quick_category)) return "";
+    if (quick.estimate_active) return `<button type="button" class="transaction-menu-item" data-resolve-investment-estimate="${escapeHtml(quick.id)}">Remove broker estimate</button>`;
+    if (quick.estimate_holding_id) return "";
+    return `<button type="button" class="transaction-menu-item" data-assign-investment-estimate="${escapeHtml(quick.id)}">Add broker estimate</button>`;
+  };
   const rows = transactions.map((transaction) => {
     const amount = Number(transaction.amount);
     const accountLabel = transactionAccountLabel(transaction);
+    const linkedQuick = linkedQuickEntries.get(transaction.id);
+    const accountId = transaction.source === "quick" ? transaction.salary_account_id || transaction.balance_account_id
+      : transaction.financial_account_id || transaction.balance_account_id || linkedQuick?.salary_account_id || linkedQuick?.balance_account_id;
+    const accountName = accountId ? String(accountsById.get(accountId)?.name || "").trim() || "Bank account unavailable"
+      : transaction.source === "quick" && Object.hasOwn(transaction, "balance_account_id") ? "No bank assigned" : "";
+    const accountDetail = accountName && accountName.toLocaleLowerCase() !== accountLabel.toLocaleLowerCase()
+      ? `<span class="table-secondary">${escapeHtml(accountName)}</span>` : "";
     const hidden = selectedAccountLabel && accountLabel !== selectedAccountLabel ? " hidden" : "";
     if (transaction.source === "quick") {
       const isCredit = transaction.direction === "credit";
@@ -482,8 +496,8 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       const type = String(transaction.transaction_type || "");
       const detail = `${type.charAt(0).toUpperCase()}${type.slice(1)} · ${transaction.description}${subcategory ? ` · ${subcategory}` : ""}${goal ? ` · ${formatGoalName(goal.name)}` : ""}${transaction.budget_month ? ` · Budget ${transaction.budget_month.slice(0, 7)}` : ""}`;
       const description = transaction.note ? `${transaction.description} · ${transaction.note}` : transaction.description;
-      const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${bankAction(transaction)}<button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
-      return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}</td><td class="${color}">${isCredit ? privateIncome(detail) : escapeHtml(detail)}</td>${showQuickDetails ? "<td>—</td><td>—</td>" : ""}<td>${actionsMenu}</td><td class="${color || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+      const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${bankAction(transaction)}${estimateAction(transaction)}<button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
+      return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}${accountDetail}</td><td class="${color}">${isCredit ? privateIncome(detail) : escapeHtml(detail)}</td>${showQuickDetails ? "<td>—</td><td>—</td>" : ""}<td>${actionsMenu}</td><td class="${color || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
     }
     const investmentAsset = choices.find((asset) => asset.choice === investmentChoice(transaction));
     const investmentName = investmentAsset ? investmentAssetLabel(investmentAsset) : null;
@@ -491,7 +505,6 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       ? liabilities.find((liability) => liability.id === transaction.liability_id)?.name || "Loan"
       : null;
     const currentClassification = getTransactionClassification(transaction);
-    const linkedQuick = linkedQuickEntries.get(transaction.id);
     const linkedColor = linkedQuick ? quickTransactionColor(currentClassification) : "";
     const categoryLabel = transaction.category === "ignore"
       ? currentClassification === "irrelevant" ? "Irrelevant" : "Ignore"
@@ -564,13 +577,13 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       ? `<button class="link-button" type="button" data-find-quick-match="statement" data-match-id="${escapeHtml(transaction.id)}">Find match</button>` 
       : "";
     const balanceEntry = linkedQuick?.balance_account_id || linkedQuick?.salary_account_id ? linkedQuick : transaction;
-    const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${canEdit ? `<button type="button" class="transaction-menu-item transaction-edit-button" data-action="toggle-transaction-classification" data-transaction-id="${escapeHtml(transaction.id)}">Edit</button>` : ""}${!transaction.split_parent_id ? bankAction(balanceEntry) : ""}<button type="button" class="transaction-menu-item" data-transaction-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
+    const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${canEdit ? `<button type="button" class="transaction-menu-item transaction-edit-button" data-action="toggle-transaction-classification" data-transaction-id="${escapeHtml(transaction.id)}">Edit</button>` : ""}${!transaction.split_parent_id ? bankAction(balanceEntry) : ""}${estimateAction(linkedQuick)}<button type="button" class="transaction-menu-item" data-transaction-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
     const linkedInfo = linkedQuick
       ? `${unlinkButton} ${actionsMenu}`
       : hasSplit ? `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown">${bankAction(transaction)}</div></details>`
         : transaction.split_parent_id ? `—`
         : `${matchButton} ${actionsMenu}`;
-    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}</td><td><div class="transaction-classification"><div class="transaction-classification-display${linkedColor ? ` quick-type-label ${linkedColor}` : ""}">${classification}</div>${canEdit ? editor : ""}</div></td>${quickDetails}<td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${linkedColor || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}${accountDetail}</td><td><div class="transaction-classification"><div class="transaction-classification-display${linkedColor ? ` quick-type-label ${linkedColor}` : ""}">${classification}</div>${canEdit ? editor : ""}</div></td>${quickDetails}<td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${linkedColor || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
   });
   return dataTable(["DATE", "DESCRIPTION", "ACCOUNT", "CATEGORY", ...(showQuickDetails ? ["QUICK ADD DESCRIPTION", "QUICK ADD TYPE"] : []), "ACTIONS", "AMOUNT"], rows, "Upload a statement to see transactions here.");
 }
@@ -893,6 +906,15 @@ export function renderTransactions({ data, demo }) {
         <label class="form-field"><span>Bank account</span><select name="account_id"><option value="">Not assigned</option>${(data.accounts || []).filter((account) => isBankAssetAccount(account) && account.balance_tracking_start_date).map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)} · from ${escapeHtml(account.balance_tracking_start_date)}</option>`).join("")}</select></label>
         <p class="finance-dialog-error" role="alert" hidden></p>
         <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-action="cancel-transaction-bank">Cancel</button><button class="primary-button" type="submit">Save assignment</button></div>
+      </form>
+    </dialog>
+    <dialog class="finance-dialog" id="quick-investment-estimate-dialog" aria-labelledby="quick-investment-estimate-title">
+      <form class="finance-dialog-form" id="quick-investment-estimate-form">
+        <div class="finance-dialog-header"><h2 id="quick-investment-estimate-title">Add broker estimate</h2></div>
+        <p>Only add this estimate if the transaction is not already included in the broker's saved values. After syncing, remove it when the broker includes the purchase.</p>
+        <label class="form-field"><span>Broker holding</span><select name="holding_id" required></select></label>
+        <p class="finance-dialog-error" role="alert" hidden></p>
+        <div class="finance-dialog-footer"><button class="secondary-button" type="button" data-cancel-investment-estimate>Cancel</button><button class="primary-button" type="submit">Add estimate</button></div>
       </form>
     </dialog>
   </div>`;

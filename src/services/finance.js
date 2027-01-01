@@ -1,6 +1,6 @@
 import { getCurrentUser } from "../lib/auth.js";
 import { getSupabaseClient } from "../lib/supabase.js";
-import { buildMonthlyCashflow, calculateNetWorth } from "../models/finance.js";
+import { buildMonthlyCashflow, calculateNetWorth, holdingValues } from "../models/finance.js";
 import { loadBankTransactions } from "./transactions.js";
 import { validateGoalDates } from "../models/goals.js";
 
@@ -373,7 +373,7 @@ export async function loadFinanceWorkspace() {
     profile,
     accounts,
     goals,
-    holdings,
+    savedHoldings,
     retirementAccounts,
     retirementBalanceState,
     savedCashflow,
@@ -399,7 +399,19 @@ export async function loadFinanceWorkspace() {
     listOwned("goal_contributions", "contributed_on")
   ]);
 
-  const assetsById = new Map(goalAssetValues.map((asset) => [asset.id, asset]));
+  const estimates = new Map();
+  for (const transaction of transactionState.transactions) {
+    if (transaction.source !== "quick" || !transaction.estimate_active || !transaction.estimate_holding_id) continue;
+    estimates.set(transaction.estimate_holding_id,
+      (estimates.get(transaction.estimate_holding_id) || 0) + Number(transaction.amount));
+  }
+  const holdings = savedHoldings.map((holding) => ({ ...holding, pending_estimate: estimates.get(holding.id) || 0 }));
+  const holdingsById = new Map(holdings.map((holding) => [holding.id, holding]));
+  const adjustedGoalAssets = goalAssetValues.map((asset) => {
+    const holding = holdingsById.get(asset.investment_holding_id);
+    return holding ? { ...asset, current_value: holdingValues(holding).value, pending_estimate: holding.pending_estimate } : asset;
+  });
+  const assetsById = new Map(adjustedGoalAssets.map((asset) => [asset.id, asset]));
   const assetsByGoal = new Map();
   for (const allocation of allocations) {
     const asset = assetsById.get(allocation.goal_asset_id);
@@ -443,6 +455,7 @@ export async function loadFinanceWorkspace() {
     transactions: transactionState.transactions,
     transactionsAvailable: transactionState.available,
     quickTransactionsAvailable: transactionState.quickTransactionsAvailable,
+    quickInvestmentEstimatesAvailable: transactionState.quickInvestmentEstimatesAvailable,
     transactionClassificationsAvailable: transactionState.transactionClassificationsAvailable,
     investmentContributionsAvailable: transactionState.investmentContributionsAvailable,
     investmentHoldingsAvailable: transactionState.investmentHoldingsAvailable,
@@ -451,7 +464,7 @@ export async function loadFinanceWorkspace() {
     incomeCategoriesAvailable: transactionState.incomeCategoriesAvailable,
     liabilityPaymentsAvailable: transactionState.liabilityPaymentsAvailable,
     goalContributions: contributions,
-    goalAssetValues
+    goalAssetValues: adjustedGoalAssets
   };
 }
 

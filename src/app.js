@@ -59,7 +59,9 @@ export function getWorkspaceData() {
 
 export function getQuickAddContext() {
   return { demo: demoMode, goals: demoMode ? listDemoGoals() : workspaceData?.goals || [],
-    accounts: demoMode ? [] : workspaceData?.accounts || [], available: Boolean(workspaceData?.quickTransactionsAvailable) };
+    accounts: demoMode ? [] : workspaceData?.accounts || [], holdings: demoMode ? [] : workspaceData?.holdings || [],
+    estimatesAvailable: Boolean(workspaceData?.quickInvestmentEstimatesAvailable),
+    available: Boolean(workspaceData?.quickTransactionsAvailable) };
 }
 
 function navigation() {

@@ -2,10 +2,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { asQuickTransaction, buildQuickTransaction, nextBudgetMonth } from "../src/models/quick-transaction.js";
+import { asQuickTransaction, buildQuickTransaction, localDate, nextBudgetMonth } from "../src/models/quick-transaction.js";
 import { buildMonthlyCashflow, summarizeTransactions } from "../src/models/finance.js";
-import { lockIncome } from "../src/lib/income-privacy.js";
+import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { renderTransactions, setTransactionsMonth } from "../src/modules/transactions.js";
+
+test("Expenses defaults to the current month even without transactions and preserves manual selection", async () => {
+  const now = new Date();
+  const current = localDate(now).slice(0, 7);
+  const previous = localDate(new Date(now.getFullYear(), now.getMonth() - 1, 15)).slice(0, 7);
+  const next = localDate(new Date(now.getFullYear(), now.getMonth() + 1, 15)).slice(0, 7);
+  const selected = (html, month) => assert.match(html, new RegExp(`<option value="${month}" selected>`));
+  const income = (html) => html.match(/<article class="card metric-card">(?:(?!<\/article>)[^])*?<span>Income<\/span>[^]*?<\/article>/)[0];
+  try {
+    selected(renderTransactions({ data: { transactions: [] } }), current);
+    const salary = asQuickTransaction({
+      id: "salary", amount: 500, transaction_date: `${previous}-28`, transaction_type: "income",
+      category: "salary", budget_month: `${current}-01`, note: "Salary"
+    });
+    const future = { id: "future", amount: 100, transaction_date: `${next}-15`, direction: "credit", description: "Future" };
+    const data = { transactions: [salary, future] };
+    await unlockIncome(async () => {}, "password");
+    let html = renderTransactions({ data });
+    selected(html, current);
+    assert.match(income(html), /₹500/);
+
+    setTransactionsMonth(previous);
+    html = renderTransactions({ data });
+    selected(html, previous);
+    assert.match(income(html), /₹0/);
+    selected(renderTransactions({ data }), previous);
+    setTransactionsMonth("all");
+    selected(renderTransactions({ data }), "all");
+  } finally {
+    setTransactionsMonth("current");
+    lockIncome();
+  }
+});
 
 test("quick entries validate structured data and allocate salary to the selected month", () => {
   const salary = buildQuickTransaction({ amount: "500.50", transaction_date: "2026-12-31",

@@ -25,9 +25,10 @@ import {
 } from "../modules/transactions.js";
 import {
   addSkippedBankTransactions,
+  assignTransactionBank,
   importBankTransactions,
   deleteAllBankTransactions,
-  deleteQuickTransaction,
+  deleteBankTransaction,
   updateBankTransactionCategory,
   updateBankTransactionInvestment,
   updateBankTransactionHoldingInvestment,
@@ -52,6 +53,8 @@ let pendingImport = null;
 let pendingSkippedImport = null;
 let uploadBusy = false;
 let saveBusy = false;
+let bankAssignment = null;
+let bankAssignmentBusy = false;
 
 function showUploadError(form, message) {
   const error = form.querySelector(".statement-upload-error");
@@ -713,6 +716,9 @@ async function addSelectedSkippedTransactions(dialog) {
 }
 
 export function initializeTransactionRoutes() {
+  document.addEventListener("cancel", (event) => {
+    if (event.target.id === "transaction-bank-dialog" && bankAssignmentBusy) event.preventDefault();
+  }, true);
   const repositionEditor = () => {
     const editor = document.querySelector(".transaction-classification-editor:not([hidden])");
     const button = editor?.closest(".transaction-classification")?.querySelector(".transaction-edit-button");
@@ -721,7 +727,39 @@ export function initializeTransactionRoutes() {
   window.addEventListener("resize", repositionEditor);
   document.addEventListener("scroll", repositionEditor, true);
   document.addEventListener("submit", (event) => {
-    if (event.target.id === "statement-upload-form") {
+    if (event.target.id === "transaction-bank-form") {
+      event.preventDefault();
+      if (bankAssignmentBusy || !bankAssignment) return;
+      const form = event.target;
+      const errorElement = form.querySelector(".finance-dialog-error");
+      const accountId = form.elements.account_id.value || null;
+      if (getAuthenticatedUserId() !== bankAssignment.owner) {
+        errorElement.textContent = "Your session changed. Sign in and try again.";
+        errorElement.hidden = false;
+        return;
+      }
+      if (accountId !== bankAssignment.current
+          && !window.confirm("Change this bank assignment? The affected account balances will be adjusted. Only assign transactions not already included in the opening balance.")) return;
+      bankAssignmentBusy = true;
+      errorElement.hidden = true;
+      const buttons = form.querySelectorAll("button");
+      buttons.forEach((button) => { button.disabled = true; });
+      const assignment = bankAssignment;
+      assignTransactionBank(assignment.kind, assignment.id, accountId, assignment.owner).then(() => {
+        form.closest("dialog").close();
+        if (getAuthenticatedUserId() === assignment.owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Bank assignment saved.");
+        }
+      }).catch((error) => {
+        console.error("Could not assign transaction bank:", error);
+        errorElement.textContent = error.message || "Could not assign bank account.";
+        errorElement.hidden = false;
+      }).finally(() => {
+        bankAssignmentBusy = false;
+        buttons.forEach((button) => { button.disabled = false; });
+      });
+    } else if (event.target.id === "statement-upload-form") {
       event.preventDefault();
       void scanStatement(event.target);
     } else if (event.target.id === "statement-preview-form") {
@@ -1010,6 +1048,31 @@ export function initializeTransactionRoutes() {
       });
     }
 
+    const bankButton = event.target.closest("[data-balance-transaction]");
+    if (bankButton && !bankAssignmentBusy) {
+      if (bankButton.closest("[data-income-transaction]") && !isIncomeVisible()) {
+        document.querySelector('[data-action="income-privacy"]')?.click();
+        return;
+      }
+      const kind = bankButton.dataset.balanceKind;
+      const id = bankButton.dataset.balanceTransaction;
+      const transaction = (getTransactionWorkspaceData()?.transactions || []).find((item) =>
+        item.id === id && (item.source === "quick" ? "quick" : "statement") === kind);
+      const owner = getAuthenticatedUserId();
+      const dialog = document.querySelector("#transaction-bank-dialog");
+      if (!owner || !transaction || !dialog) return showToast("The transaction is no longer available.");
+      bankAssignment = { id, kind, owner, current: transaction.balance_account_id || null };
+      const form = dialog.querySelector("form");
+      form.reset();
+      form.elements.account_id.value = bankAssignment.current || "";
+      form.querySelector(".finance-dialog-error").hidden = true;
+      dialog.showModal();
+      return;
+    }
+    if (event.target.closest('[data-action="cancel-transaction-bank"]') && !bankAssignmentBusy) {
+      document.querySelector("#transaction-bank-dialog")?.close();
+      return;
+    }
     const matchPageButton = event.target.closest("[data-quick-match-page]");
     if (matchPageButton) {
       setQuickMatchPage(Number(matchPageButton.dataset.quickMatchPage));
@@ -1165,9 +1228,9 @@ export function initializeTransactionRoutes() {
     const deleteTransactionButton = event.target.closest('[data-transaction-delete]');
     if (deleteTransactionButton) {
       const transactionId = deleteTransactionButton.dataset.transactionDelete;
-      if (!window.confirm("Delete this transaction? A linked salary will be deducted from its bank balance. Deletion is blocked if that balance is too low. This cannot be undone.")) return;
+      if (!window.confirm("Delete this statement transaction? Its bank assignment will be reversed. Any remaining unmatched Quick Add entry will not automatically affect the balance. This cannot be undone.")) return;
       deleteTransactionButton.disabled = true;
-      deleteQuickTransaction(transactionId, getAuthenticatedUserId())
+      deleteBankTransaction(transactionId, getAuthenticatedUserId())
         .then(() => {
           document.dispatchEvent(new CustomEvent("financehub:refresh"));
           showToast("Transaction deleted.");

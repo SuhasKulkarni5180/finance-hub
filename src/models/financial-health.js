@@ -16,6 +16,11 @@ function validAmount(value) {
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+function proportionalScore(earned, total, max) {
+  if (earned >= total) return max;
+  return Math.min(max - 0.1, Math.floor(earned / total * max * 10 + 1e-9) / 10);
+}
+
 export function emergencySalaryBasis(data, now = new Date()) {
   const available = data.transactionsAvailable !== false
     && data.incomeCategoriesAvailable !== false && data.quickTransactionsAvailable !== false;
@@ -64,8 +69,10 @@ function investmentDiscipline(data, now) {
       && (!transaction.transaction_classification || transaction.transaction_classification === "investment")
       && validAmount(transaction.amount) > 0;
   };
-  const quickGoalIds = new Set(transactions.filter((transaction) => transaction.source === "quick"
-    && transaction.transaction_type === "investment" && transaction.goal_id && investmentDebit(transaction))
+  const isNonRetirementQuickInvestment = (transaction) => transaction.source === "quick"
+    && transaction.transaction_type === "investment" && !["epf", "nps"].includes(transaction.quick_category);
+  const quickGoalIds = new Set(transactions.filter((transaction) => isNonRetirementQuickInvestment(transaction)
+    && transaction.goal_id && investmentDebit(transaction))
     .map((transaction) => transaction.goal_id));
   const assigned = (data.goals || []).filter((goal) => goal.status === "active").map((goal) => ({
     goal,
@@ -87,29 +94,57 @@ function investmentDiscipline(data, now) {
 
   const pending = assigned.filter(({ goal }) => !isGoalAchieved(goal));
   if (!pending.length) return { score: 25, hint: "" };
-  const requires = (kind) => pending.some(({ investments: linked }) => linked.some(({ recordKind }) => recordKind === kind));
-  if (data.transactionsAvailable === false || data.quickTransactionsAvailable === false
-    || (requires("account") && data.investmentContributionsAvailable === false)
-    || (requires("holding") && data.investmentHoldingsAvailable === false)
-    || (requires("retirement") && data.investmentRetirementAvailable === false)) {
-    return { score: null, hint: "Investment transaction links are unavailable." };
-  }
-
-  const missing = pending.filter(({ goal, investments: linked }) => !transactions.some((transaction) => {
-    if (!investmentDebit(transaction) || String(transaction.transaction_date).slice(0, 7) !== month) return false;
-    if (transaction.source === "quick") return transaction.transaction_type === "investment"
-      && Boolean(goal.id) && transaction.goal_id === goal.id;
-    return linked.some(({ record, recordKind }) => {
-      const field = recordKind === "account" ? "investment_account_id"
-        : recordKind === "holding" ? "investment_holding_id" : "investment_retirement_account_id";
-      return transaction[field] === record.id;
+  const comparisons = new Map((data.retirementBalanceComparisons || [])
+    .map((comparison) => [comparison.retirement_account_id, comparison]));
+  const evaluations = pending.map(({ goal, investments: linked }) => {
+    const retirement = linked.filter(({ recordKind }) => recordKind === "retirement");
+    const other = linked.filter(({ recordKind }) => recordKind !== "retirement");
+    const needsContribution = other.length > 0 || !linked.length;
+    const transactionAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false
+      && (!other.some(({ recordKind }) => recordKind === "account") || data.investmentContributionsAvailable !== false)
+      && (!other.some(({ recordKind }) => recordKind === "holding") || data.investmentHoldingsAvailable !== false);
+    const contributed = needsContribution && transactionAvailable && transactions.some((transaction) => {
+      if (!investmentDebit(transaction) || String(transaction.transaction_date).slice(0, 7) !== month) return false;
+      if (transaction.source === "quick") return isNonRetirementQuickInvestment(transaction)
+        && Boolean(goal.id) && transaction.goal_id === goal.id;
+      return other.some(({ record, recordKind }) => transaction[recordKind === "account"
+        ? "investment_account_id" : "investment_holding_id"] === record.id);
     });
-  }));
-  const score = missing.length === 0 ? 25 : missing.length === 1 ? 18 : 0;
-  const hint = missing.length
-    ? `Missing this month's contribution for goals: ${missing.map(({ goal }) => String(goal.name || "").trim() || "Unnamed goal").join(", ")}.`
-    : "";
-  return { score, hint };
+    const growth = retirement.map(({ record }) => {
+      const comparison = comparisons.get(record.id);
+      const previous = validAmount(comparison?.previous_balance);
+      const current = validAmount(comparison?.current_balance);
+      const balance = validAmount(record.balance);
+      if (data.retirementBalanceComparisonsAvailable === false || previous === null
+          || current === null || balance === null || current !== balance) return null;
+      return current > previous;
+    });
+    return {
+      goal,
+      retirementOnly: retirement.length > 0 && !needsContribution,
+      mixed: retirement.length > 0 && needsContribution,
+      met: contributed || growth.includes(true),
+      unknownRetirement: growth.includes(null),
+      unknownTransactions: needsContribution && !transactionAvailable
+    };
+  });
+  const unknown = evaluations.filter((entry) => !entry.met && (entry.unknownRetirement || entry.unknownTransactions));
+  const missing = evaluations.filter((entry) => !entry.met && !entry.unknownRetirement && !entry.unknownTransactions);
+  const names = (items) => items.map(({ goal }) => String(goal.name || "").trim() || "Unnamed goal").join(", ");
+  const retirementMissing = missing.filter((entry) => entry.retirementOnly);
+  const mixedMissing = missing.filter((entry) => entry.mixed);
+  const contributionMissing = missing.filter((entry) => !entry.retirementOnly && !entry.mixed);
+  const hints = [];
+  if (contributionMissing.length) hints.push(`Missing this month's contribution for goals: ${names(contributionMissing)}.`);
+  if (retirementMissing.length) hints.push(`No increase in the latest retirement balance for goals: ${names(retirementMissing)}.`);
+  if (mixedMissing.length) hints.push(`No current-month contribution or latest retirement balance increase for goals: ${names(mixedMissing)}.`);
+  if (unknown.some((entry) => entry.unknownRetirement)) {
+    hints.push(`Retirement balance comparison is unavailable for goals: ${names(unknown.filter((entry) => entry.unknownRetirement))}. Update the EPF or NPS balance to compare it with the previously saved value.`);
+  }
+  if (unknown.some((entry) => entry.unknownTransactions)) hints.push("Investment transaction links are unavailable.");
+  if (unknown.length) return { score: null, hint: hints.join(" ") };
+  const score = proportionalScore(pending.length - missing.length, pending.length, 25);
+  return { score, hint: hints.join(" ") };
 }
 
 export function calculateFinancialHealth(data, now = new Date()) {
@@ -119,9 +154,8 @@ export function calculateFinancialHealth(data, now = new Date()) {
   const today = dateKey(now);
   const month = monthKey(now);
   const salaryBasis = emergencySalaryBasis(data, now);
-  const coverage = salaryBasis.average > 0 ? emergencyFund / salaryBasis.average : null;
   const emergency = !emergencyFundComplete ? null : emergencyFund === 0 ? 0
-    : coverage === null ? null : emergencyFund >= salaryBasis.target ? 30 : coverage < 1 ? 0 : coverage < 3 ? 10 : 20;
+    : !(salaryBasis.target > 0) ? null : proportionalScore(emergencyFund, salaryBasis.target, 30);
   let emergencyHint = !emergencyFundComplete ? "Check the emergency goal's linked asset values."
     : !salaryBasis.available ? "Salary transaction data is unavailable."
     : salaryBasis.average === null ? "At least 1 month of salary in transactions is required for calculation."
@@ -140,20 +174,24 @@ export function calculateFinancialHealth(data, now = new Date()) {
       && isLiabilityPayment(transaction) && validAmount(transaction.amount) > 0
       && liabilities.some((liability) => liability.id === transaction.liability_id);
   });
-  const expectedPayments = liabilities.filter((liability) => validAmount(liability.emi_amount) > 0
+  const expectedPayments = liabilities.filter((liability) => Math.round(validAmount(liability.emi_amount) * 100) > 0
     && (!/^\d{4}-\d{2}-\d{2}$/.test(liability.next_due_date || "") || liability.next_due_date <= today));
-  const missingPayments = expectedPayments.filter((liability) => {
+  const paymentProgress = expectedPayments.map((liability) => {
     const paidPaise = monthlyPayments.filter((payment) => payment.liability_id === liability.id)
       .reduce((sum, payment) => sum + Math.round(validAmount(payment.amount) * 100), 0);
-    return paidPaise < Math.round(validAmount(liability.emi_amount) * 100);
+    const expectedPaise = Math.round(validAmount(liability.emi_amount) * 100);
+    return { liability, paidPaise: Math.min(paidPaise, expectedPaise), expectedPaise };
   });
+  const missingPayments = paymentProgress.filter(({ paidPaise, expectedPaise }) => paidPaise < expectedPaise)
+    .map(({ liability }) => liability);
   const salaryRecorded = data.transactionsAvailable !== false && salaryForMonth(transactions, month, today) > 0;
   const salaryDataAvailable = data.transactionsAvailable !== false
     && data.incomeCategoriesAvailable !== false && data.quickTransactionsAvailable !== false;
   const paymentDataAvailable = data.liabilityPaymentsAvailable !== false;
   const debt = data.transactionsAvailable === false ? null : !salaryRecorded ? salaryDataAvailable ? 0 : null
-    : !expectedPayments.length ? 25 : !paymentDataAvailable ? null : !missingPayments.length ? 25
-    : missingPayments.length === 1 && missingPayments.length < expectedPayments.length ? 10 : 0;
+    : !expectedPayments.length ? 25 : !paymentDataAvailable ? null
+    : proportionalScore(paymentProgress.reduce((sum, item) => sum + item.paidPaise, 0),
+      paymentProgress.reduce((sum, item) => sum + item.expectedPaise, 0), 25);
   const debtHint = data.transactionsAvailable === false ? "Transactions are unavailable."
     : !salaryRecorded && !salaryDataAvailable ? "Salary transaction data is unavailable."
     : !salaryRecorded ? "Record salary for this month to calculate the debt management score."
@@ -178,11 +216,11 @@ export function calculateFinancialHealth(data, now = new Date()) {
 
   const investment = investmentDiscipline(data, now);
   const parts = [
-    { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds divided by average monthly salary from up to 3 recorded salary months." },
+    { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds as a proportion of six months of average salary from up to 3 recorded salary months." },
     { label: "Insurance protection", score: insurance, max: 20, hint: insuranceHint, detail: "Points for recorded health, term, life and vehicle insurance policies." },
-    { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "Requires this month's salary; compares recorded EMI payments through today with each due liability's EMI amount." },
-    { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Current month's investment contributions through today for active, under-target goals." }
+    { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "Requires this month's salary; scores the proportion of due EMI amounts paid through today." },
+    { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Equal points for each active, under-target goal with a current-month non-retirement contribution or latest EPF/NPS balance increase.", displayUnavailable: true }
   ];
-  const score = parts.reduce((sum, part) => sum + (part.score ?? 0), 0);
+  const score = Math.round(parts.reduce((sum, part) => sum + (part.score ?? 0), 0) * 10) / 10;
   return { score, parts, insuranceItems, incomplete: parts.some((part) => part.score === null) || missingPayments.length > 0 };
 }

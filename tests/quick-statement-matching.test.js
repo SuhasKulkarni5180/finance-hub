@@ -93,7 +93,7 @@ test("linked income does not inflate the financial health emergency income", () 
   const result = calculateFinancialHealth({ transactions: [salary, quick, emi], liabilities: [{ id: "loan", emi_amount: 400 }],
     goals: [{ status: "active", category: "emergency_fund", linked_assets: [{ asset_type: "savings_account", contribution_value: 3000 }] }],
     protectionPolicies: [] }, new Date(2026, 11, 13));
-  assert.equal(result.parts.find((part) => part.label === "Emergency fund").score, 20);
+  assert.equal(result.parts.find((part) => part.label === "Emergency fund").score, 15);
 });
 
 test("Quick Add categories and amounts share type colors without exposing locked income", async () => {

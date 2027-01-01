@@ -75,10 +75,24 @@ export async function saveQuickTransaction(input, expectedUserId) {
   if (record.transaction_type === "income" && record.category === "salary") {
     if (!input.salary_account_id) throw new Error("Choose a bank account for this salary.");
     record.salary_account_id = input.salary_account_id;
+  } else if (input.balance_account_id) {
+    record.balance_account_id = input.balance_account_id;
   }
   const { error } = await getSupabaseClient().from("quick_transactions").insert({ ...record, user_id: ownerId });
   if (["42P01", "PGRST205", "42703", "PGRST204"].includes(error?.code)) {
     throw new Error("Quick Add requires the latest database migration.");
+  }
+  if (error) throw error;
+}
+
+export async function assignTransactionBank(kind, transactionId, accountId, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("assign_transaction_bank", {
+    p_kind: kind, p_transaction_id: transactionId, p_account_id: accountId || null
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Bank balance tracking requires the latest database migration.");
   }
   if (error) throw error;
 }
@@ -90,6 +104,15 @@ export async function deleteQuickTransaction(id, expectedUserId) {
     .eq("user_id", ownerId).eq("id", id).select("id").maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("Quick transaction not found.");
+}
+
+export async function deleteBankTransaction(id, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { data, error } = await getSupabaseClient().from("bank_transactions").delete()
+    .eq("user_id", ownerId).eq("id", id).select("id").maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("Statement transaction not found.");
 }
 
 export async function loadBankTransactions() {

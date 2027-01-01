@@ -12,18 +12,14 @@ function options(items) {
   return items.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
 }
 
-function openQuickAdd() {
-  const { demo, goals, accounts, available } = getQuickAddContext();
-  if (!demo && !getAuthenticatedUserId()) return showToast("Sign in to save a quick transaction.");
-  if (!demo && !available) return showToast("Quick Add requires the latest database migration.");
-  const dialog = document.querySelector("#quick-add-dialog");
-  if (!dialog) return;
-  const mobile = window.matchMedia("(max-width: 760px)").matches;
+export function renderQuickAddForm({ demo, goals, accounts, mobile }) {
   const goalOptions = goals.filter((goal) => goal.status === "active")
     .map((goal) => `<option value="${escapeHtml(goal.id)}"${isGoalAchieved(goal) ? ' class="goal-muted-label"' : ""}>${escapeHtml(goal.name)}${isGoalAchieved(goal) ? " · Achieved" : ""}</option>`).join("");
   const accountOptions = accounts.filter(isBankAssetAccount)
     .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)}</option>`).join("");
-  dialog.innerHTML = `<form id="quick-add-form" class="finance-dialog-form">
+  const trackingOptions = accounts.filter((account) => isBankAssetAccount(account) && account.balance_tracking_start_date)
+    .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.name)}</option>`).join("");
+  return `<form id="quick-add-form" class="finance-dialog-form">
     <div class="finance-dialog-header"><h2${mobile ? ' tabindex="-1" autofocus' : ""}>Quick Add Transaction</h2></div>
     <p class="statement-upload-note">${demo ? "Sample data only. View entries in Expenses; they disappear when you leave or reload the demo. Do not enter personal information." : "Quick entries are independent of statement imports. Review imports to avoid counting the same transaction twice."}</p>
     <div class="finance-form-grid">
@@ -39,6 +35,7 @@ function openQuickAdd() {
         <label class="form-field" data-quick-goal hidden><span>Goal</span><select name="goal_id"><option value="">Choose a goal</option>${goalOptions}</select>${goalOptions ? "" : "<small>Add an active goal in Goals first.</small>"}</label>
         <label class="form-field" data-quick-salary hidden><span>Allocate salary to</span><select name="salary_allocation"><option value="next">Next Month</option><option value="current">Current Month</option><option value="custom">Custom Month</option></select></label>
         ${demo ? "" : `<label class="form-field" data-quick-salary-account hidden><span>Salary bank account</span><select name="salary_account_id"><option value="">Choose a bank account</option>${accountOptions}</select><small>${accountOptions ? "This salary will increase the selected balance." : "Add a bank account in Settings first."}</small></label>`}
+        ${demo ? "" : `<label class="form-field" data-quick-balance-account hidden><span data-quick-balance-label>Paid from</span><select name="balance_account_id"><option value="">Choose an account</option>${trackingOptions}<option value="untracked">Not a tracked bank account</option></select><small>Set an opening date in Settings before selecting a bank. Untracked payments do not change bank balances.</small></label>`}
         <label class="form-field" data-quick-custom-month hidden><span>Budget month</span><input type="month" name="custom_month"></label>
         <label class="form-field"><span>Notes</span><input name="note" maxlength="500" required></label>
       </div>
@@ -46,6 +43,16 @@ function openQuickAdd() {
     <p class="statement-upload-error" role="alert" hidden></p>
     <div class="finance-dialog-actions"><button class="primary-button" type="submit" disabled>Save Transaction</button><button class="secondary-button" type="button" data-quick-cancel>Cancel Entry</button></div>
   </form>`;
+}
+
+function openQuickAdd() {
+  const { demo, goals, accounts, available } = getQuickAddContext();
+  if (!demo && !getAuthenticatedUserId()) return showToast("Sign in to save a quick transaction.");
+  if (!demo && !available) return showToast("Quick Add requires the latest database migration.");
+  const dialog = document.querySelector("#quick-add-dialog");
+  if (!dialog) return;
+  const mobile = window.matchMedia("(max-width: 760px)").matches;
+  dialog.innerHTML = renderQuickAddForm({ demo, goals, accounts, mobile });
   dialog.showModal();
   if (!mobile) dialog.querySelector('[name="amount"]').focus();
 }
@@ -68,6 +75,13 @@ function updateFields(form, resetCategory = false) {
     salaryAccount.hidden = !salary;
     form.elements.salary_account_id.required = salary;
     if (!salary) form.elements.salary_account_id.value = "";
+  }
+  const balanceAccount = form.querySelector("[data-quick-balance-account]");
+  if (balanceAccount) {
+    balanceAccount.hidden = !type || salary;
+    form.elements.balance_account_id.required = Boolean(type) && !salary;
+    balanceAccount.querySelector("[data-quick-balance-label]").textContent = type === "income" ? "Received in" : "Paid from";
+    if (!type || salary) form.elements.balance_account_id.value = "";
   }
   form.querySelector("[data-quick-custom-month]").hidden = !salary || form.elements.salary_allocation.value !== "custom";
 }
@@ -139,7 +153,7 @@ export function initializeQuickAddRoutes() {
         : deleteButton.hasAttribute("data-quick-suggestion-delete")
           ? "Delete this Quick Add transaction and all its match suggestions? The statement transaction will remain. This cannot be undone."
           : "Delete this quick transaction? This cannot be undone.";
-      if (!window.confirm(`${message} If this is a linked salary, its bank balance will be reduced; deletion is blocked if the balance is too low.`)) return;
+      if (!window.confirm(`${message} Its bank balance adjustment will be reversed. A remaining unmatched statement will not automatically affect the balance. Deletion is blocked if a balance is too low.`)) return;
       const owner = getAuthenticatedUserId();
       const errorElement = deleteButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
       if (errorElement) {
@@ -203,7 +217,9 @@ export function initializeQuickAddRoutes() {
         transaction_type: fields.transaction_type.value, category: fields.category.value,
         subcategory: fields.subcategory.value, goal_id: fields.goal_id.value,
         note: fields.note.value, budget_month: budgetMonth,
-        salary_account_id: salary && !demo ? fields.salary_account_id.value : null
+        salary_account_id: salary && !demo ? fields.salary_account_id.value : null,
+        balance_account_id: !demo && !salary && fields.balance_account_id.value !== "untracked"
+          ? fields.balance_account_id.value : null
       };
       if (demo) saveDemoQuickTransaction(input);
       else {
@@ -216,7 +232,7 @@ export function initializeQuickAddRoutes() {
         showToast("Sample transaction saved. View it in Expenses.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
         const activePage = getActivePage();
-        if (activePage === "expenses" && !salary) {
+        if (activePage === "expenses" && !salary && !input.balance_account_id) {
           document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
         } else {
           document.dispatchEvent(new CustomEvent("financehub:refresh"));

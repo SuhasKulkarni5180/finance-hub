@@ -910,6 +910,12 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .transaction-payment-type { display: block; min-width: 130px; color: var(--muted); font-size: 10px; }
 .transaction-payment-investment { color: var(--green); font-weight: 600; }
 .transaction-payment-emi { width: fit-content; padding: 4px 7px; border-radius: 6px; background: var(--amber-soft); color: var(--amber-dark); font-weight: 600; }
+.quick-type-expense { color: #b91c1c; font-weight: 600; }
+.quick-type-investment { color: #1d4ed8; font-weight: 600; }
+.quick-type-income { color: #166534; font-weight: 600; }
+.quick-type-liability { color: #92400e; font-weight: 600; }
+.quick-type-protection { color: #7e22ce; font-weight: 600; }
+.quick-type-label .transaction-payment-type, .quick-type-label .transaction-category-expense { color: inherit; }
 .data-table td .transaction-liability-select { margin-top: 6px; }
 .transaction-classification { display: grid; min-width: 170px; grid-template-columns: minmax(0, 1fr) 48px; align-items: center; gap: 6px; }
 .transaction-classification-display { min-width: 0; align-self: center; white-space: normal; }

@@ -5,6 +5,7 @@ import { buildMonthlyCashflow, summarizeTransactions } from "../src/models/finan
 import { renderTransactions, setQuickMatchFilter, setTransactionsAccount, setTransactionsMonth } from "../src/modules/transactions.js";
 import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { calculateFinancialHealth } from "../src/models/financial-health.js";
+import { asQuickTransaction } from "../src/models/quick-transaction.js";
 
 test("suggestions require matching amount, date, type and owner, and retain ambiguity", () => {
   const quick = { id: "q", user_id: "u", source: "quick", amount: 500, transaction_date: "2026-12-13",
@@ -95,6 +96,44 @@ test("linked income does not inflate the financial health emergency income", () 
   assert.equal(result.parts.find((part) => part.label === "Emergency fund").score, 20);
 });
 
+test("Quick Add categories and amounts share type colors without exposing locked income", async () => {
+  setTransactionsMonth("all");
+  setTransactionsAccount(null);
+  lockIncome();
+  const categories = [
+    ["expense", "fuel", "Fuel"], ["investment", "sip", "SIP"],
+    ["liability", "home_loan", "Home Loan"], ["protection", "health_insurance", "Health Insurance"],
+    ["income", "salary", "Salary"]
+  ];
+  const transactions = categories.map(([type, category]) => asQuickTransaction({
+    id: `q-${type}`, transaction_type: type, category, amount: 125,
+    transaction_date: "2026-12-01", budget_month: type === "income" ? "2027-01-01" : null
+  }));
+  const data = { transactions, accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [] };
+  const row = (html, type) => [...html.matchAll(/<tr[^>]*data-quick-transaction[^>]*>[\s\S]*?<\/tr>/g)]
+    .map(([value]) => value).find((value) => value.includes(`data-quick-delete="q-${type}"`));
+  const locked = renderTransactions({ demo: false, data });
+  for (const [type, , label] of categories) {
+    const rendered = row(locked, type);
+    assert.ok(rendered, type);
+    assert.equal((rendered.match(new RegExp(`class="quick-type-${type}"`, "g")) || []).length, 2, type);
+    if (type !== "income") {
+      assert.match(rendered, new RegExp(`${type.charAt(0).toUpperCase()}${type.slice(1)} · ${label}`));
+      assert.match(rendered, /−₹125/);
+    } else {
+      assert.doesNotMatch(rendered, /Salary|2027-01|125/);
+    }
+  }
+  try {
+    await unlockIncome(async () => {}, "test");
+    const income = row(renderTransactions({ demo: false, data }), "income");
+    assert.match(income, /Income · Salary · Budget 2027-01/);
+    assert.match(income, /\+₹125/);
+  } finally {
+    lockIncome();
+  }
+});
+
 test("review panel masks income and escapes notes without automatically confirming", () => {
   lockIncome();
   setTransactionsMonth("all");
@@ -125,7 +164,9 @@ test("confirmed matches display one statement row with Quick Add details and unl
   assert.equal((html.match(/data-transaction-account-row=/g) || []).length, 1);
   assert.match(html, /<th[^>]*>QUICK ADD DESCRIPTION<\/th><th[^>]*>QUICK ADD TYPE<\/th>/);
   assert.match(html, /<strong>Synthetic merchant<\/strong>/);
-  assert.match(html, /<td>Fuel · &lt;lunch&gt;<\/td><td>Expense · Fuel · Petrol<\/td>/);
+  assert.match(html, /<td>Fuel · &lt;lunch&gt;<\/td><td class="quick-type-expense">Expense · Fuel · Petrol<\/td>/);
+  assert.match(html, /transaction-classification-display quick-type-label quick-type-expense/);
+  assert.match(html, /<td class="quick-type-expense">−₹115<\/td>/);
   assert.match(html, /To review <span class="badge">0<\/span>/);
   assert.doesNotMatch(html, />Matched:|>Not matched/);
   assert.match(html, /data-quick-unlink="q"/);
@@ -149,6 +190,20 @@ test("confirmed matches display one statement row with Quick Add details and unl
   setTransactionsMonth("2026-11");
   assert.match(renderTransactions({ demo: false, data: { ...data, transactions: [statement, { ...quick, transaction_date: "2026-11-08" }] } }), /To review <span class="badge">0<\/span>/);
   setTransactionsMonth("all");
+});
+
+test("matched category and amount follow the statement when Quick Add has a different type", () => {
+  setTransactionsMonth("all");
+  setTransactionsAccount(null);
+  const statement = { id: "s", amount: 115, transaction_date: "2026-12-08", direction: "debit",
+    transaction_classification: "expense", description: "Merchant", category: "fuel", account_label: "Bank" };
+  const quick = { id: "q", source: "quick", statement_transaction_id: "s", amount: 115,
+    transaction_date: "2026-12-08", direction: "debit", transaction_type: "investment", description: "SIP" };
+  const html = renderTransactions({ demo: false, data: { transactions: [statement, quick], accounts: [],
+    holdings: [], retirementAccounts: [], liabilities: [], goals: [] } });
+  assert.match(html, /transaction-classification-display quick-type-label quick-type-expense/);
+  assert.match(html, /<td class="quick-type-investment">Investment · SIP<\/td>/);
+  assert.match(html, /<td class="quick-type-expense">−₹115<\/td>/);
 });
 
 test("confirming a match removes the entry from selection for another statement", () => {

@@ -75,6 +75,18 @@ function protectionCategoryName(value) {
   return protectionCategories.find((category) => category.value === value)?.label || value;
 }
 
+function quickTransactionColor(type) {
+  const colors = {
+    expense: "quick-type-expense",
+    investment: "quick-type-investment",
+    income: "quick-type-income",
+    liability: "quick-type-liability",
+    emi: "quick-type-liability",
+    protection: "quick-type-protection"
+  };
+  return Object.hasOwn(colors, type) ? colors[type] : "";
+}
+
 function selectedExpenseCategory(transaction) {
   return transaction.category || (transaction.liabilityPaymentSuggested ? "ignore" : null);
 }
@@ -445,13 +457,15 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
     const hidden = selectedAccountLabel && accountLabel !== selectedAccountLabel ? " hidden" : "";
     if (transaction.source === "quick") {
       const isCredit = transaction.direction === "credit";
+      const color = quickTransactionColor(transaction.transaction_type);
       const goal = goals.find((item) => item.id === transaction.goal_id);
       const subcategory = quickSubcategories[`${transaction.transaction_type}:${transaction.quick_category}`]
         ?.find(([value]) => value === transaction.subcategory)?.[1];
-      const detail = `${transaction.transaction_type} · ${transaction.description}${subcategory ? ` · ${subcategory}` : ""}${goal ? ` · ${formatGoalName(goal.name)}` : ""}${transaction.budget_month ? ` · Budget ${transaction.budget_month.slice(0, 7)}` : ""}`;
+      const type = String(transaction.transaction_type || "");
+      const detail = `${type.charAt(0).toUpperCase()}${type.slice(1)} · ${transaction.description}${subcategory ? ` · ${subcategory}` : ""}${goal ? ` · ${formatGoalName(goal.name)}` : ""}${transaction.budget_month ? ` · Budget ${transaction.budget_month.slice(0, 7)}` : ""}`;
       const description = transaction.note ? `${transaction.description} · ${transaction.note}` : transaction.description;
       const actionsMenu = `<details class="transaction-actions-menu"><summary title="More actions">⋯</summary><div class="transaction-menu-dropdown"><button type="button" class="transaction-menu-item" data-quick-delete="${escapeHtml(transaction.id)}">Delete</button></div></details>`;
-    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}</td><td>${transaction.transaction_type} · ${transaction.transaction_type}</td>${showQuickDetails ? "<td>—</td><td>—</td>" : ""}<td>${actionsMenu}</td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+      return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}" data-quick-transaction${isCredit ? " data-income-transaction" : ""}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(description) : escapeHtml(description)}</strong></td><td>${escapeHtml(accountLabel)}</td><td class="${color}">${isCredit ? privateIncome(detail) : escapeHtml(detail)}</td>${showQuickDetails ? "<td>—</td><td>—</td>" : ""}<td>${actionsMenu}</td><td class="${color || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
     }
     const investmentAsset = choices.find((asset) => asset.choice === investmentChoice(transaction));
     const investmentName = investmentAsset ? investmentAssetLabel(investmentAsset) : null;
@@ -459,6 +473,8 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       ? liabilities.find((liability) => liability.id === transaction.liability_id)?.name || "Loan"
       : null;
     const currentClassification = getTransactionClassification(transaction);
+    const linkedQuick = linkedQuickEntries.get(transaction.id);
+    const linkedColor = linkedQuick ? quickTransactionColor(currentClassification) : "";
     const categoryLabel = transaction.category === "ignore"
       ? currentClassification === "irrelevant" ? "Irrelevant" : "Ignore"
       : transaction.direction === "credit"
@@ -511,7 +527,6 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
     const fullDescription = displayDescription !== originalDescription
       ? `<details><summary>Full description</summary>${isCredit ? privateIncome(originalDescription) : escapeHtml(originalDescription)}</details>`
       : "";
-    const linkedQuick = linkedQuickEntries.get(transaction.id);
     const linkedSubcategory = linkedQuick && quickSubcategories[`${linkedQuick.transaction_type}:${linkedQuick.quick_category}`]
       ?.find(([value]) => value === linkedQuick.subcategory)?.[1];
     const linkedGoal = linkedQuick && goals.find((goal) => goal.id === linkedQuick.goal_id);
@@ -524,7 +539,8 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       linkedQuick.budget_month && `Budget ${linkedQuick.budget_month.slice(0, 7)}`
     ].filter(Boolean).join(" · ");
     const privateQuick = isCredit || linkedQuick?.transaction_type === "income";
-    const quickDetails = showQuickDetails ? `<td>${linkedQuick ? (privateQuick ? privateIncome(linkedDescription) : escapeHtml(linkedDescription)) : "—"}</td><td>${linkedQuick ? (privateQuick ? privateIncome(linkedType) : escapeHtml(linkedType)) : "—"}</td>` : "";
+    const quickDetailColor = linkedQuick ? quickTransactionColor(linkedQuick.transaction_type) : "";
+    const quickDetails = showQuickDetails ? `<td>${linkedQuick ? (privateQuick ? privateIncome(linkedDescription) : escapeHtml(linkedDescription)) : "—"}</td><td${quickDetailColor ? ` class="${quickDetailColor}"` : ""}>${linkedQuick ? (privateQuick ? privateIncome(linkedType) : escapeHtml(linkedType)) : "—"}</td>` : "";
     const unlinkButton = linkedQuick ? `<button class="link-button" type="button" data-quick-unlink="${escapeHtml(linkedQuick.id)}">Unlink</button>` : "";
     const matchButton = showQuickDetails && !linkedQuick && !transaction.split_parent_id && !hasSplit
       ? `<button class="link-button" type="button" data-find-quick-match="statement" data-match-id="${escapeHtml(transaction.id)}">Find match</button>` 
@@ -534,7 +550,7 @@ function renderTransactionsTable(transactions, liabilities, accounts, holdings, 
       ? `${unlinkButton} ${actionsMenu}`
       : transaction.split_parent_id || hasSplit ? `—`
         : `${matchButton} ${actionsMenu}`;
-    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}</td><td><div class="transaction-classification"><div class="transaction-classification-display">${classification}</div>${canEdit ? editor : ""}</div></td>${quickDetails}<td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${isCredit ? "positive-text" : "negative-text"}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
+    return `<tr data-transaction-account-row="${escapeHtml(accountLabel)}"${splitOriginal}${isCredit ? " data-income-transaction" : ""}${rowClass}${hidden}><td>${isCredit ? privateIncome(transaction.transaction_date) : escapeHtml(transaction.transaction_date)}</td><td><strong>${isCredit ? privateIncome(displayDescription) : escapeHtml(displayDescription)}</strong>${fullDescription}</td><td>${escapeHtml(accountLabel)}</td><td><div class="transaction-classification"><div class="transaction-classification-display${linkedColor ? ` quick-type-label ${linkedColor}` : ""}">${classification}</div>${canEdit ? editor : ""}</div></td>${quickDetails}<td>${duplicateNotice}<div class="transaction-actions">${splitButton}${splitNotice}${renderBillSplitBreakdown(allocations, liabilities, choices)}${linkedInfo}</div></td><td class="${linkedColor || (isCredit ? "positive-text" : "negative-text")}">${isCredit ? privateIncome(`+${money(amount)}`, "₹ ••••••") : `−${money(amount)}`}</td></tr>`;
   });
   return dataTable(["DATE", "DESCRIPTION", "ACCOUNT", "CATEGORY", ...(showQuickDetails ? ["QUICK ADD DESCRIPTION", "QUICK ADD TYPE"] : []), "ACTIONS", "AMOUNT"], rows, "Upload a statement to see transactions here.");
 }

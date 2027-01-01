@@ -114,15 +114,16 @@ export function renderFinancialHealthGuide(score = "") {
     <section class="card info-card">
       <h2>Debt management: 25 points</h2>
       <p>Without a salary recorded for this month, this component scores 0. Salary is counted through today in its budget month, including Quick Add or salary-classified statement transactions.</p>
-      <p>For each liability with a positive EMI amount, the app adds this month's linked EMI transactions through today and compares them with its recorded EMI amount. Missing or partial payments are listed by liability. This check includes payments not yet due and does not establish whether an EMI is overdue.</p>
+      <p>For each liability with a positive EMI amount that is due through today, the app adds this month's linked EMI transactions through today and compares them with its recorded EMI amount. Missing or partial payments are listed by liability. Liabilities with no due date are included; a recorded next due date after today is not treated as missing.</p>
       <ul><li>With salary recorded, all expected EMIs recorded in full, or no expected EMIs: 25 points</li><li>With salary recorded, one incomplete EMI and at least one fully recorded: 10 points</li><li>Without salary, two or more incomplete EMIs, or none fully recorded: 0 points</li></ul>
       <p>If salary data, transactions, or required EMI classifications are unavailable, the score cannot be calculated.</p>
     </section>
     <section class="card info-card">
       <h2>Investment discipline: 25 points</h2>
-      <p>For investments linked to active non-emergency goals, the app checks whether each investment with an under-target goal has a linked investment debit in this month's transactions through today. Savings accounts, RDs, FDs, mutual funds and stocks are considered; retirement accounts are excluded.</p>
-      <ul><li>All required contributions present: 25 points</li><li>One missing: 18 points</li><li>Two or more missing: 0 points</li></ul>
-      <p>No investments or no eligible goal assignments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values or unavailable transaction links prevent calculation.</p>
+      <p>For each active, under-target goal with a linked investment or a recorded Quick Add investment, the app checks for an investment contribution this month through today. Planned, uncommitted and emergency goals are included, as are linked savings accounts, RDs, FDs, mutual funds, stocks and retirement accounts.</p>
+      <p>One contribution to any investment assigned to a goal satisfies that goal, even if it has several investments. Quick Add investment entries count for their selected goal. When matched to a statement, the statement's investment classification and linked asset determine the goal.</p>
+      <ul><li>All required goals have contributions: 25 points</li><li>One goal missing a contribution: 18 points</li><li>Two or more goals missing contributions: 0 points</li></ul>
+      <p>No goal-linked investments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values or unavailable transaction links prevent calculation.</p>
     </section>`;
 }
 

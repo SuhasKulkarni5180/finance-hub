@@ -1,7 +1,7 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
 import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
-import { calculateFinancialHealth, netWorthChange } from "../models/financial-health.js";
+import { calculateFinancialHealth } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
 import { renderFinancialHealth, renderCompactHealthCard } from "./financial-health.js";
 import { formatGoalName } from "../lib/name-formatting.js";
@@ -70,7 +70,8 @@ function renderDemoDashboard() {
             <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
           </details>
         </div>
-        ${overviewMetric("Liabilities", 100000, icons.liabilities, "Outstanding loan principal", "negative-text")}
+        ${overviewMetricWithBreakdown("Liabilities", 100000, icons.liabilities, "Outstanding loan principal",
+    overviewRow("Sample loan", 100000, "negative-text"), "negative-text")}
         ${overviewMetric("Emergency Fund", 150000, icons.cash, "Included in Assets; excludes EPF / NPS")}
         ${overviewMetric("Retirement Fund", 350000, icons.retirement, "EPF / NPS accounts")}
       </div>
@@ -270,6 +271,7 @@ function renderPrivateDashboard(data) {
     goalAssetValues = []
   } = data;
   const netWorth = calculateNetWorth({ accounts, holdings, retirementAccounts, liabilities });
+  const now = new Date();
   const protection = summarizeProtectionPolicies(protectionPolicies);
   const termCover = summarizeProtectionPolicies(protectionPolicies.filter((policy) => (
     isTermInsuranceType(getPolicyInsuranceType(policy))
@@ -288,6 +290,10 @@ function renderPrivateDashboard(data) {
     sum + (Number(holding.quantity) || 0) * (Number(holding.current_price ?? holding.average_price) || 0)
   ), 0);
   const otherAssets = accountTotal(otherAccounts);
+  const liabilityBreakdown = liabilities.length
+    ? liabilities.map((liability) => overviewRow(String(liability.name || "").trim() || "Unnamed liability",
+      Number(liability.outstanding_principal) || 0, "negative-text")).join("")
+    : '<p class="overview-breakdown-note">No liabilities recorded.</p>';
   const accountIds = new Set(assetAccounts.map((account) => account.id));
   const holdingIds = new Set(holdings.map((holding) => holding.id));
   const nonRetirementGoalAssets = goalAssetValues.filter((asset) => (
@@ -296,7 +302,6 @@ function renderPrivateDashboard(data) {
   ));
   const emergencyFund = calculateOverviewAllocationDetails({ goalAssetValues: nonRetirementGoalAssets, goals }).emergency;
   const wealthAllocation = calculateOverviewAllocationDetails({ goalAssetValues, goals });
-  const investmentsExcludingEmergency = Math.max(0, investments - emergencyFund);
   
   // Build Emergency Fund breakdown (linked assets)
   const emergencyGoal = goals.find((g) => g.status === "active" && isEmergencyGoal(g));
@@ -314,7 +319,6 @@ function renderPrivateDashboard(data) {
   const retirementFundBreakdown = retirementAccounts.length > 0
     ? retirementAccounts.map((account) => overviewRow(account.name, Number(account.balance) || 0)).join("")
     : "<p class='overview-breakdown-note'>No retirement accounts</p>";
-  const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const monthlySalary = calculateMonthlySalaryBalance(transactions, currentMonth);
   const monthlyDataAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false;
@@ -372,9 +376,10 @@ function renderPrivateDashboard(data) {
           <div class="metric-box-icon-wrapper">${icons.card}</div>
           <div class="metric-box-label">Net Worth</div>
           <div class="metric-box-value ${netWorth.netWorth < 0 ? "negative-text" : "positive-text"}">${netWorth.netWorth < 0 ? `−${preciseMoney(-netWorth.netWorth)}` : preciseMoney(netWorth.netWorth)}</div>
+          <div class="metric-caption">Saved balances; some transactions may not be reflected</div>
           <details class="overview-breakdown">
             <summary>View breakdown</summary>
-            ${overviewRow("Assets (including Emergency Fund)", assets, "positive-text")}
+            ${overviewRow("Assets (excluding retirement)", assets, assets < 0 ? "negative-text" : "positive-text")}
             ${overviewRow("Retirement Fund", retirementFund, "positive-text")}
             ${overviewRow("Outstanding Liabilities", -netWorth.totalLiabilities, "negative-text")}
           </details>
@@ -383,19 +388,20 @@ function renderPrivateDashboard(data) {
         <div class="metric-box">
           <div class="metric-box-icon-wrapper">${icons.investments}</div>
           <div class="metric-box-label">Assets</div>
-          <div class="metric-box-value positive-text">${preciseMoney(assets)}</div>
-          <div class="metric-caption">Includes Emergency Fund; excludes retirement</div>
+          <div class="metric-box-value ${assets < 0 ? "negative-text" : "positive-text"}">${assets < 0 ? `−${preciseMoney(-assets)}` : preciseMoney(assets)}</div>
+          <div class="metric-caption">Saved balances; excludes retirement; transactions may not be reflected</div>
           <details class="overview-breakdown">
             <summary>View breakdown</summary>
-            ${savingsAccounts.length ? overviewRow("Savings & Bank Balances", savings) : ""}
-            ${investmentAccounts.length || holdings.length ? overviewRow("Investments", investmentsExcludingEmergency) : ""}
-            ${goals.some((goal) => goal.status === "active" && isEmergencyGoal(goal)) ? overviewRow("Emergency Fund (included in other categories)", emergencyFund) : ""}
+            ${overviewRow("Savings & Bank Balances", savings)}
+            ${investmentAccounts.length || holdings.length ? overviewRow("Investments", investments) : ""}
+            ${goals.some((goal) => goal.status === "active" && isEmergencyGoal(goal)) ? overviewRow("Emergency Fund (saved allocation)", emergencyFund) : ""}
             ${otherAccounts.length ? overviewRow("Other Assets", otherAssets) : ""}
-            <p class="overview-breakdown-note">Emergency Fund is part of the asset categories above. Retirement is excluded.</p>
+            <p class="overview-breakdown-note">Based on saved asset balances. Recorded expenses and other transactions may not yet be reflected in bank balances; check and update your balances as needed.</p>
           </details>
         </div>
-        ${overviewMetric("Liabilities", netWorth.totalLiabilities, icons.liabilities, "Outstanding loan principal", netWorth.totalLiabilities > 0 ? "negative-text" : "")}
-        ${overviewMetricWithBreakdown("Emergency Fund", emergencyFund, icons.cash, "Included in Assets; excludes EPF / NPS", emergencyFundBreakdown)}
+        ${overviewMetricWithBreakdown("Liabilities", netWorth.totalLiabilities, icons.liabilities, "Outstanding loan principal",
+    liabilityBreakdown, netWorth.totalLiabilities > 0 ? "negative-text" : "")}
+        ${overviewMetricWithBreakdown("Emergency Fund", emergencyFund, icons.cash, "Saved allocation; excludes EPF / NPS", emergencyFundBreakdown)}
         ${overviewMetricWithBreakdown("Retirement Fund", retirementFund, icons.retirement, "EPF / NPS accounts", retirementFundBreakdown)}
       </div>
 
@@ -456,6 +462,7 @@ function renderPrivateDashboard(data) {
             <span>Total goal-eligible wealth</span>
             <strong>${preciseMoney(totalWealth)}</strong>
           </div>
+          <p class="overview-breakdown-note">Based on saved asset values; expenses are not deducted.</p>
         </div>
         <details class="overview-breakdown wealth-breakdown">
           <summary>View wealth allocation</summary>

@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateFinancialHealth, netWorthChange } from "../src/models/financial-health.js";
+import { calculateFinancialHealth, emergencySalaryBasis, netWorthChange } from "../src/models/financial-health.js";
 import { renderDashboard } from "../src/modules/dashboard.js";
 import { renderFinancialHealth, renderFinancialHealthPage, renderCompactHealthCard, getHealthStatus } from "../src/modules/financial-health.js";
-import { lockIncome } from "../src/lib/income-privacy.js";
+import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
+import { renderGoals, setGoalFilter, setGoalWealthFilter } from "../src/modules/goals.js";
+import { localDate } from "../src/models/quick-transaction.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 
 const now = new Date(2026, 11, 12);
@@ -176,9 +178,73 @@ test("does not assume unavailable investment links or invalid goal progress", ()
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, null);
 });
 
+test("emergency recommendation uses the latest three salary months and matches the full-score threshold", () => {
+  const salary = (date, amount, extra = {}) => ({
+    transaction_date: date, amount, direction: "credit", transaction_classification: "income",
+    income_category: "salary", ...extra
+  });
+  const quick = salary("2026-10-31", 400.02, {
+    id: "quick", source: "quick", transaction_type: "income", quick_category: "salary", budget_month: "2026-11-01",
+    statement_transaction_id: "bank"
+  });
+  const [bank] = applyLinkedSalaryBudget([salary("2026-10-31", 400.02, { id: "bank" })], [quick]);
+  const data = {
+    transactions: [
+      salary("2026-09-10", 900), salary("2026-10-10", 300.01), quick, bank,
+      salary("2026-12-01", 600.03), salary("2026-12-02", 9000, { income_category: "bonus" }),
+      salary("2026-12-13", 9000), salary("2026-12-01", 9000, { budget_month: "2027-01-01" }),
+      salary("2026-12-01", 9000, { category: "ignore" })
+    ],
+    goals: [{ status: "active", category: "emergency_fund",
+      linked_assets: [{ asset_type: "savings_account", contribution_value: 2600.12 }] }]
+  };
+  const basis = emergencySalaryBasis(data, now);
+  assert.deepEqual(basis.months, ["2026-12", "2026-11", "2026-10"]);
+  assert.equal(basis.target, 2600.12);
+  assert.equal(calculateFinancialHealth(data, now).parts[0].score, 30);
+  data.goals[0].linked_assets[0].contribution_value = 2600.11;
+  assert.equal(calculateFinancialHealth(data, now).parts[0].score, 20);
+  assert.equal(emergencySalaryBasis({ ...data, transactionsAvailable: false }, now).target, null);
+  const bonusOnly = { ...data, transactions: [salary("2026-12-01", 1000, { income_category: "bonus" })] };
+  assert.equal(emergencySalaryBasis(bonusOnly, now).target, null);
+  assert.equal(calculateFinancialHealth(bonusOnly, now).parts[0].score, null);
+  const twoMonths = { transactions: [
+    salary("2026-11-01", 100), salary("2026-11-02", 50), salary("2026-12-01", 250)
+  ] };
+  assert.equal(emergencySalaryBasis(twoMonths, now).target, 1200);
+});
+
+test("Goals shows the salary-based emergency suggestion with income privacy", async () => {
+  const today = localDate();
+  const goal = { id: "emergency", name: "Emergency Fund", category: "emergency_fund", status: "active",
+    target_amount: 1000000, current_amount: 0, linked_assets: [] };
+  const data = { goals: [goal], transactions: [{
+    id: "salary", transaction_date: today, amount: 12345, direction: "credit",
+    transaction_classification: "income", income_category: "salary"
+  }] };
+  setGoalFilter("active");
+  setGoalWealthFilter("all");
+  lockIncome();
+  try {
+    let html = renderGoals({ demo: false, data });
+    assert.match(html, /Suggested for full emergency fund score/);
+    assert.match(html, /₹ ••••••/);
+    assert.doesNotMatch(html, /₹74,070/);
+    await unlockIncome(async () => {}, "password");
+    html = renderGoals({ demo: false, data });
+    assert.match(html, /₹74,070/);
+    assert.match(html, /Total across active emergency goals; excludes EPF and NPS/);
+    assert.equal(goal.target_amount, 1000000);
+    assert.match(renderGoals({ demo: false, data: { ...data, transactions: [] } }), /Record a salary transaction/);
+    assert.match(renderGoals({ demo: false, data: { ...data, transactionsAvailable: false } }), /Salary transaction data is unavailable/);
+  } finally {
+    lockIncome();
+  }
+});
+
 test("handles emergency and full EMI payment boundaries", () => {
   const data = workspace();
-  for (const [balance, score] of [[99999, 0], [100000, 10], [299999, 10], [300000, 20], [600000, 20], [600001, 30]]) {
+  for (const [balance, score] of [[99999, 0], [100000, 10], [299999, 10], [300000, 20], [599999.99, 20], [600000, 30]]) {
     data.goals[0].linked_assets[0].contribution_value = balance;
     assert.equal(calculateFinancialHealth(data, now).parts[0].score, score);
   }
@@ -267,7 +333,7 @@ test("uses only active emergency-goal allocations for emergency coverage", () =>
   assert.equal(calculateFinancialHealth(data, now).parts[0].score, null);
 });
 
-test("emergency scoring uses income rather than expenses and handles zero or missing income", () => {
+test("emergency scoring uses salary rather than expenses and handles zero or missing salary", () => {
   const data = workspace();
   data.goals[0].linked_assets[0].contribution_value = 343035;
   assert.equal(calculateFinancialHealth(data, now).parts[0].score, 20);
@@ -284,16 +350,16 @@ test("emergency scoring uses income rather than expenses and handles zero or mis
   const missingIncome = calculateFinancialHealth(data, now);
   assert.equal(missingIncome.parts[0].score, null);
   assert.match(renderFinancialHealth(missingIncome), /class="health-score--dark-red">0 \/ 30/);
-  assert.match(renderFinancialHealth(missingIncome), /At least 1 month of income in transactions is required/);
+  assert.match(renderFinancialHealth(missingIncome), /At least 1 month of salary in transactions is required/);
 });
 
-test("scores an emergency fund from one recorded month of transaction income", () => {
+test("scores an emergency fund from one recorded month of salary", () => {
   const data = workspace();
   data.transactions = data.transactions.filter((transaction) => transaction.direction !== "credit" || transaction.transaction_date === "2026-11-05");
   data.cashflow = data.cashflow.filter((period) => period.period_start === "2026-11-01");
   const result = calculateFinancialHealth(data, now);
   assert.equal(result.parts[0].score, 30);
-  assert.match(result.parts[0].hint, /Based on 1 recorded month/);
+  assert.match(result.parts[0].hint, /Based on 1 recorded month of salary/);
   assert.equal(result.score, 75);
   assert.equal(result.incomplete, false);
 });
@@ -477,7 +543,7 @@ test("shows simple category scores and missing-data explanations", () => {
   const card = renderFinancialHealth(health);
   assert.equal(health.score, 18);
   assert.match(card, /0 \/ 30/);
-  assert.match(card, /At least 1 month of income in transactions is required/);
+  assert.match(card, /At least 1 month of salary in transactions is required/);
   assert.match(card, /18 \/ 20/);
   assert.match(card, /Missing: Life insurance/);
   assert.match(card, /Record salary for this month/);

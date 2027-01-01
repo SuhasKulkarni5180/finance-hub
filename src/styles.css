@@ -728,6 +728,10 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -0.3px; color: var(--ink
 .goal-card-progress { display: flex; align-items: center; gap: 10px; color: var(--accent); font-size: 11px; }
 .goal-card-progress .progress-track { flex: 1; min-width: 0; margin-top: 0; }
 .goal-card-progress .progress-fill { background: var(--success); }
+.goal-emergency-recommendation { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.goal-emergency-recommendation > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.goal-emergency-recommendation strong { color: var(--ink); }
+.goal-emergency-recommendation small { display: block; font-size: 10px; }
 .goal-summary-archived .goal-card-progress { color: var(--muted); }
 .goal-summary-archived .progress-fill { background: var(--muted); }
 .goal-card-footer, .goal-card-dates { margin-top: 10px; color: var(--muted); font-size: 11px; }

@@ -1,5 +1,8 @@
 import { dataTable, escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isGoalAchieved, validateGoalDates } from "../models/goals.js";
+import { getGoalFundingMetrics, getGoalNetWorthBreakdown, goalWealthType, isActivePlanningGoal, isEmergencyGoal, isGoalAchieved, validateGoalDates } from "../models/goals.js";
+import { emergencySalaryBasis } from "../models/financial-health.js";
+import { localDate } from "../models/quick-transaction.js";
+import { incomePrivacyButton, sensitiveIncome } from "../lib/income-privacy.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 
 const demoGoals = [
@@ -219,7 +222,7 @@ function goalDate(value, unknown) {
   return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value));
 }
 
-function goalSummaryCard(goal, contributions) {
+function goalSummaryCard(goal, contributions, salaryBasis) {
   const metrics = getGoalFundingMetrics(goal, contributionsFor(goal.id, contributions));
   const goalId = escapeHtml(goal.id);
   const name = escapeHtml(formatGoalName(goal.name));
@@ -240,6 +243,12 @@ function goalSummaryCard(goal, contributions) {
   ));
   const actions = archived ? "" : `<div class="goal-management-actions"><button class="secondary-button" data-action="edit-goal" data-goal-id="${goalId}">Edit goal</button><button class="secondary-button" data-action="archive-goal" data-goal-id="${goalId}" data-goal-name="${name}">Archive goal</button>${canSyncZerodha ? '<button class="secondary-button" data-action="connect">Sync Zerodha</button>' : ""}${achieved ? "" : `<button class="danger-button" data-action="delete-goal" data-goal-id="${goalId}" data-goal-name="${name}">Delete goal</button>`}</div>`;
   const dates = archived ? `<div class="goal-card-dates"><span>Achieved: ${escapeHtml(goalDate(goal.achieved_at, goal.achievement_date_unknown))}</span><span>Archived: ${escapeHtml(goalDate(goal.archived_at, goal.archive_date_unknown))}</span></div>` : "";
+  const recommendation = salaryBasis && goal.status === "active" && isEmergencyGoal(goal)
+    ? `<div class="goal-emergency-recommendation">${salaryBasis.target !== null
+      ? `<div><span>Suggested for full emergency fund score:</span> <strong>${sensitiveIncome(preciseMoney(salaryBasis.target), "₹ ••••••")}</strong> ${incomePrivacyButton()}</div>
+        <small>6 × average salary from ${salaryBasis.months.length} recorded month${salaryBasis.months.length === 1 ? "" : "s"}${salaryBasis.months.includes(localDate().slice(0, 7)) ? "; current month may be incomplete" : ""}. Total across active emergency goals; excludes EPF and NPS.</small>`
+      : `<span>${salaryBasis.available ? "Record a salary transaction to see the suggested emergency fund." : "Salary transaction data is unavailable; the suggested emergency fund cannot be calculated."}</span>`}</div>`
+    : "";
   return `<article class="goal-summary-card${archived ? " goal-summary-archived" : achieved ? " goal-summary-achieved" : ""}">
     <div class="goal-summary-icon" aria-hidden="true">${icon}</div>
     <div class="goal-summary-content">
@@ -258,6 +267,7 @@ function goalSummaryCard(goal, contributions) {
         <div><strong>${metrics.progressPercent}%</strong><span>Progress</span></div>
       </div>
       <div class="goal-card-progress">${progressBar(metrics.progressPercent)}<strong>${metrics.progressPercent}%</strong></div>
+      ${recommendation}
       <div class="goal-card-footer"><span aria-hidden="true">${icons.wealth}</span>${goalWealthType(goal) === "planned" ? "Planned Wealth" : "Uncommitted Wealth"}</div>
       ${dates}
       <div class="goal-funding-details" id="goal-details-${goalId}" data-goal-details="${goalId}" hidden>
@@ -270,14 +280,14 @@ function goalSummaryCard(goal, contributions) {
   </article>`;
 }
 
-function goalFundingView(goals, contributions, title, archived = false) {
+function goalFundingView(goals, contributions, title, archived = false, salaryBasis = null) {
   const note = archived
     ? "Archived goals are read-only. Their linked assets and history are retained. Historical dates are shown only when known. Deletion is unavailable until investment ownership can be verified."
     : "Funding comes from linked asset values. Assign goals as you create or edit an investment in Investments; sync Zerodha to refresh broker holdings.";
   return `<section class="goal-status-report">
     <div class="goal-list-heading"><h2>${title}</h2><span aria-label="${goals.length} goals">${goals.length}</span></div>
     <p class="goal-report-note">${note}</p>
-    <div class="goal-summary-list">${goals.length ? goals.map((goal) => goalSummaryCard(goal, contributions)).join("") : `<p class="goal-list-empty">${archived ? "No archived goals." : "No goals match this view."}</p>`}</div>
+    <div class="goal-summary-list">${goals.length ? goals.map((goal) => goalSummaryCard(goal, contributions, salaryBasis)).join("") : `<p class="goal-list-empty">${archived ? "No archived goals." : "No goals match this view."}</p>`}</div>
   </section>`;
 }
 
@@ -290,15 +300,15 @@ function goalFilters() {
   ].map(([value, label]) => `<option value="${value}"${wealthFilter === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>`;
 }
 
-function goalViews(goals, contributions) {
+function goalViews(goals, contributions, salaryBasis = null) {
   const visibleGoals = goals.filter((goal) => wealthFilter === "all" || goalWealthType(goal) === wealthFilter);
   const active = visibleGoals.filter(isActivePlanningGoal);
   const achieved = visibleGoals.filter((goal) => goal.status !== "archived" && isGoalAchieved(goal));
   const archived = visibleGoals.filter((goal) => goal.status === "archived");
   return `<div id="goal-status-results" role="tabpanel" aria-labelledby="goal-tab-${goalFilter}" tabindex="0">
-    ${goalFilter === "active" || goalFilter === "all" ? goalFundingView(active, contributions, "Active Goals") : ""}
-    ${goalFilter === "achieved" || goalFilter === "all" ? goalFundingView(achieved, contributions, "Achieved Goals") : ""}
-    ${goalFilter === "archived" || goalFilter === "all" ? goalFundingView(archived, contributions, "Archived Goals", true) : ""}
+    ${goalFilter === "active" || goalFilter === "all" ? goalFundingView(active, contributions, "Active Goals", false, salaryBasis) : ""}
+    ${goalFilter === "achieved" || goalFilter === "all" ? goalFundingView(achieved, contributions, "Achieved Goals", false, salaryBasis) : ""}
+    ${goalFilter === "archived" || goalFilter === "all" ? goalFundingView(archived, contributions, "Archived Goals", true, salaryBasis) : ""}
   </div>`;
 }
 
@@ -363,7 +373,7 @@ function renderPrivateGoals(data) {
       metricCard("Active goals", activeGoals.length, "Saved to your account"),
       metricCard("Overall progress", `${overallProgress}%`, "Weighted by target amount")
     ])}</div>
-    ${goalViews(data.goals, data.goalContributions || [])}
+    ${goalViews(data.goals, data.goalContributions || [], emergencySalaryBasis(data))}
     ${goalNetWorthView(data.goals, data.goalAssetValues || [])}
     <dialog class="goal-wizard" id="goal-wizard" aria-labelledby="goal-wizard-title"></dialog>`;
 }

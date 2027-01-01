@@ -17,6 +17,31 @@ function validAmount(value) {
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+export function emergencySalaryBasis(data, now = new Date()) {
+  const available = data.transactionsAvailable !== false
+    && data.incomeCategoriesAvailable !== false && data.quickTransactionsAvailable !== false;
+  if (!available) return { available, months: [], average: null, target: null };
+  const transactions = data.transactions || [];
+  const today = dateKey(now);
+  const currentMonth = monthKey(now);
+  const months = [...new Set(transactions.map(transactionCashflowMonth)
+    .filter((month) => month && month <= currentMonth))].sort().reverse();
+  const recorded = [];
+  for (const month of months) {
+    const salary = salaryForMonth(transactions, month, today);
+    if (salary > 0) recorded.push({ month, paise: Math.round(salary * 100) });
+    if (recorded.length === 3) break;
+  }
+  if (!recorded.length) return { available, months: [], average: null, target: null };
+  const totalPaise = recorded.reduce((sum, entry) => sum + entry.paise, 0);
+  return {
+    available,
+    months: recorded.map((entry) => entry.month),
+    average: totalPaise / recorded.length / 100,
+    target: totalPaise * (6 / recorded.length) / 100
+  };
+}
+
 export function netWorthChange(current, snapshots = [], now = new Date()) {
   const previous = snapshots.find((item) => String(item.period_start).slice(0, 7) === monthKey(now, -1));
   const previousValue = previous && Number(previous.net_worth);
@@ -72,32 +97,17 @@ export function calculateFinancialHealth(data, now = new Date()) {
   const { amount: emergencyFund, complete: emergencyFundComplete } = getEmergencyFund(goals);
   const today = dateKey(now);
   const month = monthKey(now);
-  const incomeByMonth = new Map();
-  if (data.transactionsAvailable !== false) {
-    for (const transaction of transactions) {
-      const date = String(transaction.transaction_date || "");
-      const amount = validAmount(transaction.amount);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today || transaction.direction !== "credit"
-        || isIgnoredTransaction(transaction)
-        || (transaction.transaction_classification && transaction.transaction_classification !== "income")
-        || amount === null || amount === 0) continue;
-      const incomeMonth = transactionCashflowMonth(transaction);
-      if (!incomeMonth || incomeMonth > month) continue;
-      incomeByMonth.set(incomeMonth, (incomeByMonth.get(incomeMonth) || 0) + amount);
-    }
-  }
-  const incomeMonths = [...incomeByMonth.keys()].sort().reverse().slice(0, 3);
-  const emergencyIncome = incomeMonths.length
-    ? incomeMonths.reduce((sum, month) => sum + incomeByMonth.get(month), 0) / incomeMonths.length : null;
-  const coverage = emergencyIncome > 0 ? emergencyFund / emergencyIncome : null;
+  const salaryBasis = emergencySalaryBasis(data, now);
+  const coverage = salaryBasis.average > 0 ? emergencyFund / salaryBasis.average : null;
   const emergency = !emergencyFundComplete ? null : emergencyFund === 0 ? 0
-    : coverage === null ? null : coverage < 1 ? 0 : coverage < 3 ? 10 : coverage <= 6 ? 20 : 30;
+    : coverage === null ? null : emergencyFund >= salaryBasis.target ? 30 : coverage < 1 ? 0 : coverage < 3 ? 10 : 20;
   let emergencyHint = !emergencyFundComplete ? "Check the emergency goal's linked asset values."
-    : emergencyIncome === null ? "At least 1 month of income in transactions is required for calculation."
+    : !salaryBasis.available ? "Salary transaction data is unavailable."
+    : salaryBasis.average === null ? "At least 1 month of salary in transactions is required for calculation."
     : emergencyFund === 0 ? "No funds allocated to an emergency goal."
-    : emergency < 30 ? "Increase the emergency fund to cover more than 6 months of income." : "";
-  if (emergencyIncome !== null && (incomeMonths.length < 3 || incomeMonths.includes(monthKey(now)))) {
-    const basis = `Based on ${incomeMonths.length} recorded month${incomeMonths.length === 1 ? "" : "s"} of income${incomeMonths.includes(monthKey(now)) ? "; current month may be incomplete" : ""}.`;
+    : emergency < 30 ? "Increase the emergency fund to cover 6 months of average salary." : "";
+  if (salaryBasis.average !== null && (salaryBasis.months.length < 3 || salaryBasis.months.includes(month))) {
+    const basis = `Based on ${salaryBasis.months.length} recorded month${salaryBasis.months.length === 1 ? "" : "s"} of salary${salaryBasis.months.includes(month) ? "; current month may be incomplete" : ""}.`;
     emergencyHint = emergencyHint ? `${emergencyHint} ${basis}` : basis;
   }
 
@@ -146,7 +156,7 @@ export function calculateFinancialHealth(data, now = new Date()) {
 
   const investment = investmentDiscipline(data, now);
   const parts = [
-    { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds divided by average monthly income from up to 3 recorded months." },
+    { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds divided by average monthly salary from up to 3 recorded salary months." },
     { label: "Insurance protection", score: insurance, max: 20, hint: insuranceHint, detail: "Points for recorded health, term, life and vehicle insurance policies." },
     { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "Requires this month's salary; compares recorded EMI payments through today with each liability's EMI amount." },
     { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Current month's contributions through today to investments assigned to active, under-target non-emergency goals." }

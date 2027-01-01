@@ -102,8 +102,8 @@ export function renderFinancialHealthGuide(score = "") {
     </section>
     <section class="card info-card">
       <h2>Emergency fund: 30 points</h2>
-      <p>Months covered = funds allocated to active emergency goals ÷ average monthly recorded income. Funds linked to EPF and NPS are excluded. The average uses up to the latest three months with recorded income, including the current month through today. Quick Add salary is counted in its selected budget month. At least one month of income is needed when funds are present.</p>
-      <ul><li>Less than 1 month: 0 points</li><li>1 to less than 3 months: 10 points</li><li>3 through 6 months: 20 points</li><li>More than 6 months: 30 points</li></ul>
+      <p>Months covered = funds allocated to active emergency goals ÷ average monthly recorded salary. Funds linked to EPF and NPS are excluded. The average uses up to the latest three months with recorded salary, including the current month through today. Quick Add salary is counted in its selected budget month. At least one month of salary is needed when funds are present. Goals shows a suggested total of six times this average; it does not change your saved goal target.</p>
+      <ul><li>Less than 1 month: 0 points</li><li>1 to less than 3 months: 10 points</li><li>3 to less than 6 months: 20 points</li><li>6 months or more: 30 points</li></ul>
       <p>No emergency funds earns 0 points. Missing or invalid linked asset values prevent calculation.</p>
     </section>
     <section class="card info-card">

@@ -28,6 +28,7 @@ import { renderRetirement } from "../src/modules/retirement.js";
 import { renderSettings } from "../src/modules/application-info.js";
 import {
   getTransactionClassification,
+  getTransactionsPeriodSummary,
   renderStatementImportResult,
   renderStatementPreview,
   renderTransactions,
@@ -1338,6 +1339,80 @@ test("broker totals include synced holdings but not manually entered investments
   assert.match(html, /Manual Fund/i);
   assert.match(html, /SYNC/);
   assert.match(html, /COIN/);
+});
+
+test("broker holdings show invested and market values for each synced holding", () => {
+  const html = renderInvestments({ demo: false, data: {
+    accounts: [], retirementAccounts: [], goalAssetValues: [], goals: [],
+    holdings: [
+      { id: "coin", name: "Coin fund", symbol: "COIN", holding_type: "mutual_fund",
+        quantity: 2.5, average_price: 11.2, current_price: 16, source: "zerodha_coin" },
+      { id: "stock", name: "Stock", symbol: "STOCK", holding_type: "equity",
+        quantity: 3, average_price: 20, current_price: 15, source: "zerodha" }
+    ]
+  } });
+  assert.match(html, /<th>UNITS<\/th><th>INVESTED VALUE<\/th><th>MARKET VALUE<\/th><th>UNREALIZED P\/L<\/th>/);
+  assert.match(html, /COIN<\/span><\/td><td>Coin mutual fund<\/td><td>2\.5<\/td><td>₹28<\/td><td>₹40<\/td><td class="positive-text">\+₹12<\/td>/);
+  assert.match(html, /STOCK<\/span><\/td><td>Stocks<\/td><td>3<\/td><td>₹60<\/td><td>₹45<\/td><td class="negative-text">−₹15<\/td>/);
+});
+
+test("liquid assets show the selected Expenses pending amount separately and respect income privacy", async () => {
+  const salary = { id: "salary", transaction_date: "2026-11-25", budget_month: "2026-12-01",
+    direction: "credit", transaction_classification: "income", income_category: "salary", amount: 1000 };
+  const data = {
+    accounts: [
+      { id: "bank", name: "Bank", account_type: "savings_account", balance_type: "asset", balance: 1234 },
+      { id: "other", name: "Other", account_type: "savings_account", balance_type: "asset", balance: 30 }
+    ],
+    holdings: [], retirementAccounts: [], goalAssetValues: [], goals: [],
+    transactions: [
+      salary,
+      { source: "quick", statement_transaction_id: "salary", transaction_date: "2026-11-25",
+        budget_month: "2026-12-01", direction: "credit", amount: 1000 },
+      { transaction_date: "2026-12-01", direction: "debit", category: "fuel", amount: 200 },
+      { transaction_date: "2026-12-02", direction: "debit", investment_account_id: "deposit", amount: 150 },
+      { transaction_date: "2026-12-03", direction: "debit", liability_id: "loan", amount: 100 },
+      { transaction_date: "2026-12-04", direction: "debit", protection_category: "health_insurance", amount: 50 },
+      { transaction_date: "2027-01-01", direction: "credit", amount: 75 }
+    ]
+  };
+  const pendingSection = (html) => html.match(/<p class="subheading" data-liquid-pending>[\s\S]*?<\/p>/)[0];
+  setTransactionsMonth("2026-12");
+  lockIncome();
+  try {
+    let html = renderInvestments({ demo: false, data });
+    const masked = pendingSection(html);
+    assert.match(masked, /Combined Expenses pending amount · December 2026/);
+    assert.match(masked, /₹ ••••••/);
+    assert.doesNotMatch(masked, /₹500/);
+    assert.match(html, /BANK[\s\S]*?<td>₹1,234<\/td>/);
+    assert.match(html, /OTHER[\s\S]*?<td>₹30<\/td>/);
+    await unlockIncome(async () => {}, "test");
+    html = renderInvestments({ demo: false, data });
+    assert.match(pendingSection(html), /₹500/);
+    assert.match(pendingSection(html), /not an individual bank balance/);
+    assert.match(renderTransactions({ demo: false, data }), /Pending amount<\/span><strong>[\s\S]*?₹500/);
+    setTransactionsMonth("all");
+    assert.match(pendingSection(renderInvestments({ demo: false, data })), /All months[\s\S]*₹575/);
+    for (const flag of ["transactionsAvailable", "quickTransactionsAvailable", "transactionClassificationsAvailable"]) {
+      assert.match(pendingSection(renderInvestments({ demo: false, data: { ...data, [flag]: false } })),
+        /unavailable because transaction data is unavailable/);
+    }
+    assert.doesNotMatch(renderInvestments({ demo: true, data }), /data-liquid-pending/);
+  } finally {
+    setTransactionsMonth("current");
+    lockIncome();
+  }
+});
+
+test("Expenses period summary follows the current month as time changes", () => {
+  setTransactionsMonth("current");
+  const transactions = [
+    { transaction_date: "2026-12-01", direction: "credit", amount: 100 },
+    { transaction_date: "2027-01-01", direction: "credit", amount: 200 }
+  ];
+  assert.equal(getTransactionsPeriodSummary(transactions, new Date(2026, 11, 31)).summary.income, 100);
+  assert.equal(getTransactionsPeriodSummary(transactions, new Date(2027, 0, 1)).summary.income, 200);
 });
 
 test("finance sections expose create forms and goal-aware investment entry", () => {

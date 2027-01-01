@@ -66,6 +66,23 @@ function transactionMonth(transaction) {
   return String(transaction.transaction_date).slice(0, 7);
 }
 
+export function getTransactionsPeriodSummary(transactions, now = new Date()) {
+  const currentMonth = localDate(now).slice(0, 7);
+  const months = [...new Set([currentMonth, ...transactions.map(transactionMonth),
+    ...transactions.map(transactionCashflowMonth)].filter(Boolean))].sort().reverse();
+  let month = selectedMonth === "current" ? currentMonth : selectedMonth;
+  if (month !== "all" && !months.includes(month)) {
+    selectedMonth = "all";
+    month = "all";
+  }
+  const periodTransactions = month === "all" ? transactions
+    : transactions.filter((transaction) => transactionCashflowMonth(transaction) === month);
+  return {
+    month, months, label: month === "all" ? "All months" : monthLabel(month),
+    summary: summarizeTransactions(periodTransactions)
+  };
+}
+
 function categoryName(value) {
   return transactionCategories.find((category) => category.value === value)?.label
     || quickCategories.expense.find(([category]) => category === value)?.[1] || "Income";
@@ -666,14 +683,7 @@ export function renderTransactions({ data, demo }) {
   }
   const today = localDate();
   const currentMonth = today.slice(0, 7);
-  const transactionMonths = allTransactions.map(transactionMonth).filter(Boolean);
-  const months = [...new Set([currentMonth, ...transactionMonths, ...allTransactions.map(transactionCashflowMonth)].filter(Boolean))]
-    .sort().reverse();
-  let month = selectedMonth === "current" ? currentMonth : selectedMonth;
-  if (month !== "all" && !months.includes(month)) {
-    selectedMonth = "all";
-    month = "all";
-  }
+  const { month, months, summary } = getTransactionsPeriodSummary(allTransactions);
   const filtered = month === "all"
     ? allTransactions
     : allTransactions.filter((transaction) => transactionMonth(transaction) === month);
@@ -699,9 +709,6 @@ export function renderTransactions({ data, demo }) {
   if (selectedTransactionAccount && !accountLabels.includes(selectedTransactionAccount)) {
     selectedTransactionAccount = null;
   }
-  const summaryTransactions = month === "all" ? allTransactions
-    : allTransactions.filter((transaction) => transactionCashflowMonth(transaction) === month);
-  const summary = summarizeTransactions(summaryTransactions);
   const breakdowns = transactionBreakdowns(filtered, data);
   const { income, expenses, loanPayments, investmentContributions, protectionPremiums, cashOutflow } = summary;
   const net = income - cashOutflow;

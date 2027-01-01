@@ -1,3 +1,5 @@
+import { holdingValues } from "./finance.js";
+
 const monthIndex = (month) => {
   const [year, number] = month.split("-").map(Number);
   return year * 12 + number - 1;
@@ -30,12 +32,17 @@ export function isEmergencyGoal(goal) {
     || /emergency\s+(fund|reserve)/i.test(String(goal.name || ""));
 }
 
+export function pendingGoalEstimate(goal) {
+  return (goal.linked_assets || []).reduce((sum, asset) => sum
+    + (Number(asset.pending_estimate) || 0) * (Number(asset.allocation_percent) || 0) / 100, 0);
+}
+
 export function isGoalAchieved(goal) {
   const target = Number(goal.target_amount);
   const current = Number(goal.current_amount);
   if (goal.status !== "archived" && goal.current_amount !== null && goal.current_amount !== undefined
     && goal.current_amount !== "" && Number.isFinite(target) && target > 0 && Number.isFinite(current)) {
-    return current >= target;
+    return current - pendingGoalEstimate(goal) >= target;
   }
   return Boolean(goal.achieved_at || goal.achievement_date_unknown || goal.status === "completed"
     || (Number.isFinite(target) && target > 0 && Number.isFinite(current) && current >= target));
@@ -65,8 +72,7 @@ export function calculateOverviewWealthAllocation({ accounts = [], holdings = []
   const plannedValue = accounts.filter((account) => account.balance_type === "asset"
     && account.account_type !== "brokerage" && !["epf", "nps"].includes(account.account_type))
     .reduce((sum, account) => sum + share(`account:${account.id}`, Number(account.balance) || 0), 0)
-    + holdings.reduce((sum, holding) => sum + share(`holding:${holding.id}`, (Number(holding.quantity) || 0)
-      * (Number(holding.current_price ?? holding.average_price) || 0)), 0)
+    + holdings.reduce((sum, holding) => sum + share(`holding:${holding.id}`, holdingValues(holding).value), 0)
     + retirementAccounts.reduce((sum, account) => sum + share(`retirement:${account.id}`, Number(account.balance) || 0), 0);
   const planned = Math.round(Math.max(0, Math.min(totalAssets, plannedValue)) * 100) / 100;
   return { planned, uncommitted: Math.round((totalAssets - planned) * 100) / 100 };

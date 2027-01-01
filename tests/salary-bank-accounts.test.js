@@ -3,6 +3,79 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
+test("broker estimates are owner-scoped, validated and reversible without changing broker data or bank balance", async () => {
+  const db = new PGlite();
+  const owner = "00000000-0000-4000-8000-000000000001";
+  const other = "00000000-0000-4000-8000-000000000002";
+  try {
+    await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth; create table auth.users(id uuid primary key, raw_user_meta_data jsonb);
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      grant usage on schema auth to authenticated;
+      grant execute on function auth.uid() to authenticated;`);
+    const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter((name) => name.endsWith(".sql")).sort();
+    for (const migration of migrations) await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    const bank = (await db.query("select public.save_manual_bank_account(null,'HDFC Bank','1234',20000,null) as id")).rows[0].id;
+    await db.query("select public.start_bank_balance_tracking($1,'2026-01-01',20000)", [bank]);
+    const goal = (await db.query("insert into public.financial_goals(user_id,name,target_amount) values ($1,'Goal',100000) returning id", [owner])).rows[0].id;
+    const holding = (await db.query(`insert into public.investment_holdings
+      (user_id,symbol,name,holding_type,quantity,average_price,current_price,source)
+      values ($1,'FUND','Fund','mutual_fund',1,158996,161092,'zerodha_coin') returning id`, [owner])).rows[0].id;
+    await db.query(`insert into public.asset_allocations(user_id,goal_id,goal_asset_id,allocation_percent)
+      select $1,$2,id,100 from public.goal_assets where investment_holding_id=$3`, [owner, goal, holding]);
+    const insert = (category, estimate) => db.query(`insert into public.quick_transactions
+      (user_id,transaction_date,amount,transaction_type,category,goal_id,balance_account_id,estimate_holding_id,estimate_active,note)
+      values ($1,'2026-12-01',10000,'investment',$2,$3,$4,$5,$6,'Fund purchase') returning id`,
+    [owner, category, goal, bank, estimate ? holding : null, Boolean(estimate)]);
+    await assert.rejects(insert("stock", true), /matching broker holding/);
+    const newQuick = (await insert("mutual_fund", true)).rows[0].id;
+    await db.query("delete from public.quick_transactions where id=$1", [newQuick]);
+    const quick = (await insert("mutual_fund", false)).rows[0].id;
+    const balance = async () => Number((await db.query("select balance from public.financial_accounts where id=$1", [bank])).rows[0].balance);
+    assert.equal(await balance(), 10000);
+    await db.query("select public.set_quick_investment_estimate($1,$2)", [quick, holding]);
+    assert.equal(await balance(), 10000);
+    await assert.rejects(db.query("select public.set_quick_investment_estimate($1,$2)", [quick, holding]), /already assigned/);
+    await assert.rejects(db.query("delete from public.investment_holdings where id=$1", [holding]), /Resolve pending/);
+    const broker = (await db.query("select quantity,average_price,current_price from public.investment_holdings where id=$1", [holding])).rows[0];
+    assert.deepEqual([Number(broker.quantity), Number(broker.average_price), Number(broker.current_price)], [1, 158996, 161092]);
+    const retained = (await db.query(`insert into public.investment_holdings
+      (user_id,symbol,name,holding_type,quantity,average_price,current_price,source,provider_holding_id)
+      values ($1,'KEEP','Keep','equity',1,100,100,'zerodha','keep') returning id`, [owner])).rows[0].id;
+    const syncRows = JSON.stringify([{ provider_holding_id: "keep", symbol: "KEEP", name: "Keep",
+      quantity: 1, average_price: 100, current_price: 150, holding_type: "equity", currency: "INR", source: "zerodha" }]);
+    const sync = () => db.query("select public.replace_synced_kite_holdings($1,$2::jsonb)", [owner, syncRows]);
+    await assert.rejects(sync(), /permission denied/);
+    await db.exec("reset role; set role service_role");
+    await assert.rejects(sync(), /Resolve pending/);
+    await db.exec("reset role; set role authenticated");
+    assert.equal(Number((await db.query("select current_price from public.investment_holdings where id=$1", [retained])).rows[0].current_price), 100);
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [other]);
+    await db.exec("set role authenticated");
+    await assert.rejects(db.query("select public.resolve_quick_investment_estimate($1)", [quick]), /no longer available/);
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    await db.query("select public.resolve_quick_investment_estimate($1)", [quick]);
+    assert.equal(await balance(), 10000);
+    await db.exec("reset role; set role service_role");
+    await sync();
+    await db.exec("reset role; set role authenticated");
+    assert.equal(Number((await db.query("select current_price from public.investment_holdings where id=$1", [retained])).rows[0].current_price), 150);
+    await db.query("delete from public.quick_transactions where id=$1", [quick]);
+    assert.equal(await balance(), 20000);
+    assert.equal((await db.query("select count(*)::int as n from public.investment_holdings where id=$1", [holding])).rows[0].n, 0);
+  } finally {
+    await db.close();
+  }
+});
+
 test("salary balances are owner-scoped, atomic, reversible and compatible with resets", async () => {
   const db = new PGlite();
   const owner = "00000000-0000-4000-8000-000000000001";

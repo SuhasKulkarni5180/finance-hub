@@ -1,5 +1,5 @@
 import { dataTable, escapeHtml, metricCard, metricGrid, money, pageHeading, sectionTitle } from "../components/finance-ui.js";
-import { getInvestmentAssetRecords, getLiquidAssetRecords } from "../models/finance.js";
+import { getInvestmentAssetRecords, getLiquidAssetRecords, holdingValues } from "../models/finance.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 import { getDemoInvestmentData } from "./demo-investments.js";
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
@@ -33,17 +33,8 @@ const assetTypes = {
 let investmentAssetCache = new Map();
 let investmentWorkspaceData = null;
 
-function holdingMetrics(holding) {
-  const units = Number(holding.quantity);
-  const average = Number(holding.average_price);
-  const current = Number(holding.current_price ?? average);
-  const value = units * current;
-  const cost = units * average;
-  return { units, value, cost, pnl: value - cost };
-}
-
 function allocationRows(holdings, goals) {
-  const values = holdings.map((holding) => ({ holding, value: holdingMetrics(holding).value }));
+  const values = holdings.map((holding) => ({ holding, value: holdingValues(holding).value }));
   const total = values.reduce((sum, entry) => sum + entry.value, 0);
   return values.map(({ holding, value }) => {
     const percent = total > 0 ? Math.round(value / total * 100) : 0;
@@ -70,10 +61,11 @@ function makeAsset(type, record, recordKind, goalAsset, data) {
     recordKind,
     name: record.name,
     value: recordKind === "holding"
-      ? holdingMetrics(record).value
+      ? holdingValues(record).value
       : Number(record.balance),
     editable: true,
     sourceSynced: recordKind === "holding" && record.source !== "manual",
+    pending: recordKind === "holding" ? holdingValues(record).pending : 0,
     goalAllocations,
     goalAssetId: goalAsset?.id || null,
     currency: record.currency || "INR"
@@ -222,14 +214,14 @@ function assetDetailsFields(data, asset = null, initialType = "savings_account",
 function renderInvestmentPage(data, demo) {
   const brokerHoldings = data.holdings.filter((holding) => ["zerodha", "zerodha_coin"].includes(holding.source));
   const holdings = demo ? [...demoHoldings, ...brokerHoldings] : brokerHoldings;
-  const calculations = holdings.map((holding) => ({ holding, ...holdingMetrics(holding) }));
+  const calculations = holdings.map((holding) => ({ holding, ...holdingValues(holding) }));
   const holdingsValue = calculations.reduce((sum, entry) => sum + entry.value, 0);
   const invested = calculations.reduce((sum, entry) => sum + entry.cost, 0);
   const totalPnl = holdingsValue - invested;
   const returnPercent = invested > 0 ? (totalPnl / invested * 100).toFixed(1) : "0.0";
-  const holdingRows = calculations.map(({ holding, units, cost, value, pnl }) => {
+  const holdingRows = calculations.map(({ holding, units, cost, value, pnl, pending }) => {
     const archived = isInvestmentLinkedToArchivedGoal(`holding:${holding.id}`, data.goals || []);
-    return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td>${escapeHtml(formatInvestmentName(holding.name))}<br><span class="table-secondary">${escapeHtml(holding.symbol)}${archived ? " · Archived Goal" : ""}</span></td><td>${escapeHtml(holdingTypeLabel(holding))}</td><td>${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 4 }).format(units)}</td><td>${money(cost)}</td><td>${money(value)}</td><td class="${pnl >= 0 ? "positive-text" : "negative-text"}">${pnl >= 0 ? "+" : "−"}${money(Math.abs(pnl))}</td></tr>`;
+    return `<tr${archived ? ' class="archived-goal-investment"' : ""}><td>${escapeHtml(formatInvestmentName(holding.name))}<br><span class="table-secondary">${escapeHtml(holding.symbol)}${archived ? " · Archived Goal" : ""}${pending ? ` · Estimate ${money(pending)}; sync required` : ""}</span></td><td>${escapeHtml(holdingTypeLabel(holding))}</td><td>${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 4 }).format(units)}</td><td>${money(cost)}</td><td>${money(value)}</td><td class="${pnl >= 0 ? "positive-text" : "negative-text"}">${pnl >= 0 ? "+" : "−"}${money(Math.abs(pnl))}</td></tr>`;
   });
   const brokerageAccounts = demo ? [] : data.accounts.filter((account) => account.account_type === "brokerage");
   const zerodhaLinked = brokerageAccounts.some((account) => account.provider === "zerodha");
@@ -246,11 +238,11 @@ function renderInvestmentPage(data, demo) {
     const goalDisplay = formatInvestmentGoalAllocations(asset);
     const editBtn = `<button class="link-button" type="button" data-action="edit-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}">Edit</button>`;
     const deleteBtn = `<button class="link-button danger-link" type="button" data-action="delete-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}" data-asset-name="${escapeHtml(asset.name)}">Delete</button>`;
-    return `<tr><td>${escapeHtml(asset.name)}</td><td>${money(asset.value)}</td><td>${goalDisplay}</td><td>${editBtn} ${deleteBtn}</td></tr>`;
+    return `<tr><td>${escapeHtml(asset.name)}${asset.pending ? '<span class="table-secondary">Includes estimate; sync required</span>' : ""}</td><td>${money(asset.value)}</td><td>${goalDisplay}</td><td>${editBtn} ${deleteBtn}</td></tr>`;
   });
   
   const demoAssetsValue = demo
-    ? demoHoldings.reduce((sum, holding) => sum + holdingMetrics(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
+    ? demoHoldings.reduce((sum, holding) => sum + holdingValues(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
     : 0;
   const totalAssetValue = assets.reduce((sum, asset) => sum + asset.value, demoAssetsValue);
   const assetCount = assets.length + (demo ? demoHoldings.length + demoDeposits.length : 0);
@@ -283,7 +275,7 @@ function renderInvestmentPage(data, demo) {
     ])}
     ${!demo && investmentAssets.length ? `<section class="card">${sectionTitle("All assets & goals")}${dataTable(["ASSET", "CURRENT VALUE", "GOAL ASSIGNMENT", "MANAGE"], allAssetsRows, "No assets added yet.")}</section>` : ""}
     <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${pendingDisplay}${liquidAssets.length || demo ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No liquid assets. Bank accounts appear here. Goal-linked investments appear in their respective goal sections.</p></div>'}</section>
-    <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${dataTable(["ASSET", "TYPE", "UNITS", "INVESTED VALUE", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
+    <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${calculations.some((item) => item.pending > 0) ? '<p class="statement-upload-note">Estimates are added to invested and market values but not units. Sync does not reconcile them: after syncing, check the broker values and use Remove broker estimate in Expenses for purchases already included to avoid double-counting.</p>' : ""}${dataTable(["ASSET", "TYPE", "UNITS", "INVESTED VALUE", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
     ${demo ? "" : `<section class="card">${sectionTitle("Brokerage accounts")}${dataTable(["ACCOUNT", "SOURCE", "BALANCE"], accountRows, "No linked brokerage accounts saved yet.")}</section>`}
     ${demo ? `<section class="card demo-deposits">${sectionTitle("Sample deposits funding goals", '<span class="sample-label">Sample data</span>')}
       <p class="subheading">These illustrative deposits are linked to sample goals. In your private workspace, goal-linked investments appear in the Goals section. Sign in to manage your own assets and goal allocations.</p>

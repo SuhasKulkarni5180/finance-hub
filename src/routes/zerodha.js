@@ -1,4 +1,4 @@
-import { showToast } from "../app.js";
+import { getWorkspaceData, showToast } from "../app.js";
 import { runZerodhaAction } from "../services/zerodha.js";
 
 let actionInProgress = false;
@@ -6,6 +6,8 @@ let actionInProgress = false;
 export function initializeZerodhaRoutes() {
   document.addEventListener("financehub:zerodha-connect", async () => {
     if (actionInProgress) return;
+    if ((getWorkspaceData()?.holdings || []).some((holding) => Number(holding.pending_estimate) > 0)
+        && !window.confirm("Pending investment estimates are not reconciled automatically. After syncing, check the broker values and remove estimates for purchases already included to avoid double-counting. Continue?")) return;
     const buttons = [...document.querySelectorAll('[data-action="connect"]')];
     actionInProgress = true;
     buttons.forEach((button) => {

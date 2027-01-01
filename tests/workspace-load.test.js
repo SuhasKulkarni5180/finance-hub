@@ -723,6 +723,7 @@ test("loads linked goals without depending on the removed health settings", asyn
     const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
     const { loadFinanceWorkspace } = await server.ssrLoadModule("/src/services/finance.js");
     const { renderDashboard } = await server.ssrLoadModule("/src/modules/dashboard.js");
+    const { renderGoals } = await server.ssrLoadModule("/src/modules/goals.js");
     const client = getSupabaseClient();
     client.auth.getUser = async () => ({ data: { user: { id: "synthetic-user" } }, error: null });
     const transactions = [];
@@ -750,11 +751,13 @@ test("loads linked goals without depending on the removed health settings", asyn
     const writes = [];
     const accessedTables = [];
     let comparisonError = null;
+    let estimateError = null;
     client.from = (table) => {
       accessedTables.push(table);
       let columns;
       const result = () => ({ data: table === "profiles" || columns === "*" ? records[table] ?? [] : [],
-        error: table === "retirement_balance_comparisons" ? comparisonError : null });
+        error: table === "retirement_balance_comparisons" ? comparisonError
+          : table === "quick_transactions" && columns === "estimate_holding_id,estimate_active" ? estimateError : null });
       const query = {
         select(value) { columns = value; return this; },
         eq() { return this; },
@@ -778,6 +781,36 @@ test("loads linked goals without depending on the removed health settings", asyn
     assert.match(renderDashboard({ demo: false, data: workspace }), /Synthetic Goal/);
     assert.equal(writes.some((item) => item.table === "financial_health_snapshots"), false);
     assert.equal(accessedTables.some((table) => table.startsWith("financial_health_")), false);
+    records.investment_holdings = [{ id: "fund", name: "Fund", source: "zerodha_coin", holding_type: "mutual_fund",
+      quantity: 1, average_price: 158996, current_price: 161092 }];
+    records.goal_asset_values.push({ id: "asset-2", investment_holding_id: "fund", asset_type: "mutual_fund", current_value: 161092 });
+    records.asset_allocations.push({ goal_id: "goal-1", goal_asset_id: "asset-2", allocation_percent: 100 });
+    records.financial_goals[0].target_amount = 265000;
+    records.quick_transactions = [{ id: "quick", transaction_type: "investment", category: "mutual_fund",
+      transaction_date: "2026-12-01", amount: 10000, goal_id: "goal-1", estimate_holding_id: "fund", estimate_active: true }];
+    const estimated = await loadFinanceWorkspace();
+    assert.equal(estimated.holdings[0].pending_estimate, 10000);
+    assert.equal(estimated.goalAssetValues.find((asset) => asset.id === "asset-2").current_value, 171092);
+    assert.equal(estimated.goals[0].current_amount, 271092);
+    assert.equal(estimated.quickInvestmentEstimatesAvailable, true);
+    assert.match(renderGoals({ demo: false, data: estimated }), /Estimated target reached/);
+    assert.match(renderGoals({ demo: false, data: estimated }), /Includes a broker estimate/);
+    records.quick_transactions.push({ id: "quick-2", transaction_type: "investment", category: "sip",
+      transaction_date: "2026-12-01", amount: 2500, goal_id: "goal-1", estimate_holding_id: "fund", estimate_active: true });
+    const multiple = await loadFinanceWorkspace();
+    assert.equal(multiple.holdings[0].pending_estimate, 12500);
+    assert.equal(multiple.goals[0].current_amount, 273592);
+    records.quick_transactions[0].estimate_active = false;
+    const removed = await loadFinanceWorkspace();
+    assert.equal(removed.holdings[0].pending_estimate, 2500);
+    assert.equal(removed.goals[0].current_amount, 263592);
+    records.quick_transactions = [];
+    estimateError = { code: "PGRST204", message: "Could not find the estimate_active column" };
+    const withoutEstimates = await loadFinanceWorkspace();
+    assert.equal(withoutEstimates.quickInvestmentEstimatesAvailable, false);
+    estimateError = Object.assign(new Error("Estimate probe failed"), { code: "OTHER" });
+    await assert.rejects(loadFinanceWorkspace(), /Estimate probe failed/);
+    estimateError = null;
     comparisonError = { code: "PGRST205", message: "Table not found" };
     const withoutMigration = await loadFinanceWorkspace();
     assert.equal(withoutMigration.retirementBalanceComparisonsAvailable, false);

@@ -78,9 +78,35 @@ export async function saveQuickTransaction(input, expectedUserId) {
   } else if (input.balance_account_id) {
     record.balance_account_id = input.balance_account_id;
   }
+  if (input.estimate_holding_id) {
+    record.estimate_holding_id = input.estimate_holding_id;
+    record.estimate_active = true;
+  }
   const { error } = await getSupabaseClient().from("quick_transactions").insert({ ...record, user_id: ownerId });
   if (["42P01", "PGRST205", "42703", "PGRST204"].includes(error?.code)) {
     throw new Error("Quick Add requires the latest database migration.");
+  }
+  if (error) throw error;
+}
+
+export async function setQuickInvestmentEstimate(quickId, holdingId, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("set_quick_investment_estimate", {
+    p_quick_id: quickId, p_holding_id: holdingId
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Investment estimates require the latest database migration.");
+  }
+  if (error) throw error;
+}
+
+export async function resolveQuickInvestmentEstimate(quickId, expectedUserId) {
+  const ownerId = await getOwnerId();
+  if (ownerId !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("resolve_quick_investment_estimate", { p_quick_id: quickId });
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("Investment estimates require the latest database migration.");
   }
   if (error) throw error;
 }
@@ -123,14 +149,15 @@ export async function loadBankTransactions() {
     if (await getOwnerId() !== ownerId) throw new Error("Your session changed while loading transactions.");
     const statements = applyLinkedSalaryBudget(transactions, quick.rows);
     const client = getSupabaseClient();
-    const [investmentProbe, holdingProbe, retirementProbe, protectionProbe, liabilityProbe, classificationProbe, incomeProbe] = await Promise.all([
+    const [investmentProbe, holdingProbe, retirementProbe, protectionProbe, liabilityProbe, classificationProbe, incomeProbe, estimateProbe] = await Promise.all([
       client.from("bank_transactions").select("investment_account_id").limit(0),
       client.from("bank_transactions").select("investment_holding_id").limit(0),
       client.from("bank_transactions").select("investment_retirement_account_id").limit(0),
       client.from("bank_transactions").select("protection_category").limit(0),
       client.from("bank_transactions").select("liability_id").limit(0),
       client.from("bank_transactions").select("transaction_classification").limit(0),
-      client.from("bank_transactions").select("income_category").limit(0)
+      client.from("bank_transactions").select("income_category").limit(0),
+      quick.available ? client.from("quick_transactions").select("estimate_holding_id,estimate_active").limit(0) : { error: null }
     ]);
     if (investmentProbe.error && !isMissingColumn(investmentProbe.error, "investment_account_id")) {
       throw investmentProbe.error;
@@ -153,10 +180,15 @@ export async function loadBankTransactions() {
     if (incomeProbe.error && !isMissingColumn(incomeProbe.error, "income_category")) {
       throw incomeProbe.error;
     }
+    if (estimateProbe.error && !isMissingColumn(estimateProbe.error, "estimate_holding_id")
+        && !isMissingColumn(estimateProbe.error, "estimate_active")) {
+      throw estimateProbe.error;
+    }
     return {
       transactions: [...statements, ...quick.rows].sort((a, b) => String(b.transaction_date).localeCompare(String(a.transaction_date))),
       available: true,
       quickTransactionsAvailable: quick.available,
+      quickInvestmentEstimatesAvailable: quick.available && !estimateProbe.error,
       investmentContributionsAvailable: !investmentProbe.error,
       investmentHoldingsAvailable: !holdingProbe.error,
       investmentRetirementAvailable: !retirementProbe.error,
@@ -174,6 +206,7 @@ export async function loadBankTransactions() {
         transactions: [],
         available: false,
         quickTransactionsAvailable: false,
+        quickInvestmentEstimatesAvailable: false,
         investmentContributionsAvailable: false,
         investmentHoldingsAvailable: false,
         investmentRetirementAvailable: false,

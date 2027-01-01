@@ -275,30 +275,16 @@ export async function importHoldings(
     throw new Error("Kite returned mutual-fund holdings without distinct folio identifiers.");
   }
 
-  if (rows.length) {
-    const { error } = await admin
-      .from("investment_holdings")
-      .upsert(rows, { onConflict: "user_id,provider_holding_id" });
-    if (error) throw new Error("Could not import Zerodha holdings.");
-  }
-
-  const { data: existing, error: existingError } = await admin
-    .from("investment_holdings")
-    .select("id, provider_holding_id")
-    .eq("user_id", userId)
-    .in("source", ["zerodha", "zerodha_coin"]);
-  if (existingError) throw new Error("Could not reconcile imported Zerodha holdings.");
-  const currentIds = new Set(rows.map((row) => row.provider_holding_id));
-  const staleIds = (existing ?? [])
-    .filter((row) => !currentIds.has(row.provider_holding_id))
-    .map((row) => row.id);
-  if (staleIds.length) {
-    const { error } = await admin
-      .from("investment_holdings")
-      .delete()
-      .eq("user_id", userId)
-      .in("id", staleIds);
-    if (error) throw new Error("Could not remove holdings no longer present at Zerodha.");
+  const { error: holdingsError } = await admin.rpc("replace_synced_kite_holdings", {
+    p_user_id: userId,
+    p_rows: rows,
+  });
+  if (holdingsError) {
+    if (holdingsError.message.includes("Resolve pending investment estimates")) {
+      throw new Error("A holding missing from the broker has a pending estimate. Check your broker and remove the estimate in Expenses before syncing.");
+    }
+    console.error("Could not import Zerodha holdings:", holdingsError);
+    throw new Error("Could not import Zerodha holdings. No holdings were changed.");
   }
 
   const totalValue = rows.reduce((sum, row) => sum + row.quantity * row.current_price, 0);

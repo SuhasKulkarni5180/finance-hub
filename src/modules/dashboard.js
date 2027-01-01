@@ -1,5 +1,5 @@
 import { escapeHtml, icons, metricCard, metricGrid, money, pageHeading, preciseMoney, progressBar, sectionTitle } from "../components/finance-ui.js";
-import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
+import { calculateMonthlySalaryBalance, calculateNetWorth, getPolicyInsuranceType, holdingValues, isTermInsuranceType, summarizeProtectionPolicies, summarizeTransactions, transactionCashflowMonth } from "../models/finance.js";
 import { sensitiveIncome } from "../lib/income-privacy.js";
 import { calculateFinancialHealth } from "../models/financial-health.js";
 import { calculateOverviewAllocationDetails, goalWealthType, isActivePlanningGoal, isEmergencyGoal } from "../models/goals.js";
@@ -286,9 +286,7 @@ function renderPrivateDashboard(data) {
   const otherAccounts = assetAccounts.filter((account) => !["bank", "savings_account", "current_account", "rd", "fd"].includes(account.account_type));
   const accountTotal = (items) => items.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
   const savings = accountTotal(savingsAccounts);
-  const investments = accountTotal(investmentAccounts) + holdings.reduce((sum, holding) => (
-    sum + (Number(holding.quantity) || 0) * (Number(holding.current_price ?? holding.average_price) || 0)
-  ), 0);
+  const investments = accountTotal(investmentAccounts) + holdings.reduce((sum, holding) => sum + holdingValues(holding).value, 0);
   const otherAssets = accountTotal(otherAccounts);
   const liabilityBreakdown = liabilities.length
     ? liabilities.map((liability) => overviewRow(String(liability.name || "").trim() || "Unnamed liability",

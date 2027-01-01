@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyLinkedSalaryBudget, listQuickStatementCandidates, suggestQuickStatementMatches } from "../src/models/quick-statement-matching.js";
-import { buildMonthlyCashflow, summarizeTransactions } from "../src/models/finance.js";
+import { buildMonthlyCashflow, calculateNetWorth, holdingValues, summarizeTransactions } from "../src/models/finance.js";
 import { renderTransactions, setQuickMatchFilter, setTransactionsAccount, setTransactionsMonth } from "../src/modules/transactions.js";
 import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { calculateFinancialHealth } from "../src/models/financial-health.js";
-import { asQuickTransaction } from "../src/models/quick-transaction.js";
+import { asQuickTransaction, eligibleBrokerHoldings } from "../src/models/quick-transaction.js";
+import { renderInvestments } from "../src/modules/investments.js";
 
 test("suggestions require matching amount, date, type and owner, and retain ambiguity", () => {
   const quick = { id: "q", user_id: "u", source: "quick", amount: 500, transaction_date: "2026-12-13",
@@ -94,6 +95,96 @@ test("linked income does not inflate the financial health emergency income", () 
     goals: [{ status: "active", category: "emergency_fund", linked_assets: [{ asset_type: "savings_account", contribution_value: 3000 }] }],
     protectionPolicies: [] }, new Date(2026, 11, 13));
   assert.equal(result.parts.find((part) => part.label === "Emergency fund").score, 15);
+});
+
+test("pending broker estimates increase invested and market values without changing units or profit", () => {
+  const holding = { id: "fund", name: "Synthetic Liquid Fund", symbol: "SAMPLE", source: "zerodha_coin",
+    holding_type: "mutual_fund", quantity: 1, average_price: 158996, current_price: 161092, pending_estimate: 10000 };
+  assert.deepEqual(holdingValues(holding), { units: 1, cost: 168996, value: 171092, pnl: 2096, pending: 10000 });
+  assert.equal(calculateNetWorth({ holdings: [holding] }).totalAssets, 171092);
+  const html = renderInvestments({ demo: false, data: { accounts: [], holdings: [holding], retirementAccounts: [],
+    goals: [], goalAssetValues: [], transactions: [] } });
+  assert.match(html, /₹1,68,996/);
+  assert.match(html, /₹1,71,092/);
+  assert.match(html, /Estimate ₹10,000; sync required/);
+  assert.match(html, /Sync does not reconcile them/);
+  assert.match(html, /\+₹2,096/);
+});
+
+test("broker estimate choices require the selected active goal and matching holding type", () => {
+  const goals = [{ id: "goal", status: "active", linked_assets: [
+    { investment_holding_id: "fund" }, { investment_holding_id: "stock" }, { investment_holding_id: "manual" }
+  ] }];
+  const holdings = [
+    { id: "fund", source: "zerodha_coin", holding_type: "mutual_fund" },
+    { id: "stock", source: "zerodha", holding_type: "equity" },
+    { id: "manual", source: "manual", holding_type: "mutual_fund" },
+    { id: "other", source: "zerodha_coin", holding_type: "mutual_fund" }
+  ];
+  assert.deepEqual(eligibleBrokerHoldings("goal", "mutual_fund", goals, holdings).map((item) => item.id), ["fund"]);
+  assert.deepEqual(eligibleBrokerHoldings("goal", "stock", goals, holdings).map((item) => item.id), ["stock"]);
+  assert.deepEqual(eligibleBrokerHoldings("missing", "mutual_fund", goals, holdings), []);
+  assert.deepEqual(eligibleBrokerHoldings("goal", "rd", goals, holdings), []);
+  goals[0].status = "archived";
+  assert.deepEqual(eligibleBrokerHoldings("goal", "mutual_fund", goals, holdings), []);
+});
+
+test("existing and statement-matched investment entries expose estimate actions", () => {
+  setTransactionsMonth("all");
+  setTransactionsAccount(null);
+  const quick = asQuickTransaction({ id: "q", transaction_type: "investment", category: "mutual_fund",
+    amount: 10000, transaction_date: "2026-12-01", goal_id: "goal", statement_transaction_id: "s" });
+  const statement = { id: "s", amount: 10000, transaction_date: "2026-12-01", direction: "debit",
+    description: "Purchase", category: "other", account_label: "Bank" };
+  const data = { transactions: [statement, quick], accounts: [], holdings: [], retirementAccounts: [], liabilities: [], goals: [] };
+  try {
+    let html = renderTransactions({ demo: false, data });
+    assert.match(html, /data-assign-investment-estimate="q"/);
+    quick.estimate_holding_id = "fund";
+    quick.estimate_active = true;
+    html = renderTransactions({ demo: false, data });
+    assert.match(html, /data-resolve-investment-estimate="q"/);
+    assert.doesNotMatch(html, /data-assign-investment-estimate="q"/);
+    quick.estimate_active = false;
+    html = renderTransactions({ demo: false, data });
+    assert.doesNotMatch(html, /data-(?:assign|resolve)-investment-estimate="q"/);
+  } finally {
+    setTransactionsMonth("current");
+  }
+});
+
+test("transaction rows show saved bank names for Quick Add and matched statements", () => {
+  setTransactionsMonth("all");
+  setTransactionsAccount(null);
+  const quick = (id, fields = {}) => asQuickTransaction({
+    id, transaction_date: "2026-12-01", amount: 100, transaction_type: "expense", category: "rent",
+    note: id, balance_account_id: null, ...fields
+  });
+  const data = {
+    accounts: [{ id: "bank", name: "House & <Bank>", account_type: "savings_account", balance_type: "asset" }],
+    transactions: [
+      quick("paid", { balance_account_id: "bank" }),
+      quick("salary", { transaction_type: "income", category: "salary", salary_account_id: "bank" }),
+      quick("unassigned"),
+      quick("missing", { balance_account_id: "missing" }),
+      quick("matched", { balance_account_id: "bank", statement_transaction_id: "statement" }),
+      { id: "statement", transaction_date: "2026-12-01", direction: "debit", amount: 100,
+        description: "Statement debit", category: "fuel", account_label: "HDFC - 1234" }
+    ]
+  };
+  try {
+    const html = renderTransactions({ demo: false, data });
+    assert.match(html, /Rent · paid<\/strong><\/td><td>Quick Add<span class="table-secondary">House &amp; &lt;Bank&gt;<\/span>/);
+    assert.match(html, /data-income-transaction[^>]*>[\s\S]*?<td>Quick Add<span class="table-secondary">House &amp; &lt;Bank&gt;<\/span>/);
+    assert.match(html, /Rent · unassigned<\/strong><\/td><td>Quick Add<span class="table-secondary">No bank assigned<\/span>/);
+    assert.match(html, /Rent · missing<\/strong><\/td><td>Quick Add<span class="table-secondary">Bank account unavailable<\/span>/);
+    assert.match(html, /Statement debit<\/strong><\/td><td>HDFC - 1234<span class="table-secondary">House &amp; &lt;Bank&gt;<\/span>/);
+    data.accounts[0].name = "Renamed bank";
+    assert.match(renderTransactions({ demo: false, data }), /Quick Add<span class="table-secondary">Renamed bank<\/span>/);
+  } finally {
+    setTransactionsMonth("current");
+    setTransactionsAccount(null);
+  }
 });
 
 test("Quick Add categories and amounts share type colors without exposing locked income", async () => {

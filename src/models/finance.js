@@ -272,12 +272,18 @@ export function isNetWorthAssetAccount(account) {
     && !["epf", "nps"].includes(account.account_type);
 }
 
+export function holdingValues(holding) {
+  const units = Number(holding.quantity) || 0;
+  const pending = Number(holding.pending_estimate) || 0;
+  const cost = units * (Number(holding.average_price) || 0) + pending;
+  const value = units * (Number(holding.current_price ?? holding.average_price) || 0) + pending;
+  return { units, cost, value, pnl: value - cost, pending };
+}
+
 export function calculateNetWorth({ accounts = [], holdings = [], retirementAccounts = [], liabilities = [] }) {
   const assetAccounts = accounts.filter(isNetWorthAssetAccount);
   const accountAssets = assetAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
-  const holdingAssets = holdings.reduce((sum, holding) => (
-    sum + (Number(holding.quantity) || 0) * (Number(holding.current_price ?? holding.average_price) || 0)
-  ), 0);
+  const holdingAssets = holdings.reduce((sum, holding) => sum + holdingValues(holding).value, 0);
   const retirementAssets = retirementAccounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
   const totalAssets = Number((accountAssets + holdingAssets + retirementAssets).toFixed(2));
   const totalLiabilities = Number(liabilities.reduce(

@@ -1,12 +1,15 @@
 import { getAuthenticatedUserId, getQuickAddContext, getWorkspaceData, showToast, getActivePage } from "../app.js";
 import { escapeHtml } from "../components/finance-ui.js";
-import { localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
+import { eligibleBrokerHoldings, localDate, nextBudgetMonth, quickCategories, quickSubcategories } from "../models/quick-transaction.js";
 import { isIncomeVisible } from "../lib/income-privacy.js";
-import { changeQuickStatementLink, deleteQuickTransaction, saveQuickTransaction } from "../services/transactions.js";
+import { changeQuickStatementLink, deleteQuickTransaction, resolveQuickInvestmentEstimate, saveQuickTransaction, setQuickInvestmentEstimate } from "../services/transactions.js";
 import { deleteDemoQuickTransaction, saveDemoQuickTransaction } from "../modules/demo-quick-transactions.js";
 import { isGoalAchieved } from "../models/goals.js";
 import { isBankAssetAccount } from "../models/finance.js";
-import { setQuickMatchFilter, setTransactionTab, setTransactionsAccount } from "../modules/transactions.js";
+import { getTransactionWorkspaceData, setQuickMatchFilter, setTransactionTab, setTransactionsAccount } from "../modules/transactions.js";
+
+let estimateAssignment = null;
+let estimateBusy = false;
 
 function options(items) {
   return items.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join("");
@@ -33,6 +36,7 @@ export function renderQuickAddForm({ demo, goals, accounts, mobile }) {
         <label class="form-field"><span>Category</span><select name="category" required><option value="">Choose category</option></select></label>
         <label class="form-field" data-quick-subcategory hidden><span>Subcategory (optional)</span><select name="subcategory"><option value="">None</option></select></label>
         <label class="form-field" data-quick-goal hidden><span>Goal</span><select name="goal_id"><option value="">Choose a goal</option>${goalOptions}</select>${goalOptions ? "" : "<small>Add an active goal in Goals first.</small>"}</label>
+        ${demo ? "" : `<label class="form-field" data-quick-estimate hidden><span>Broker holding (optional)</span><select name="estimate_holding_id"><option value="">Record without a broker estimate</option></select><small data-quick-estimate-note>Choose a holding linked to the goal. The amount is an estimate until checked against the broker; sync does not reconcile it automatically.</small></label>`}
         <label class="form-field" data-quick-salary hidden><span>Allocate salary to</span><select name="salary_allocation"><option value="next">Next Month</option><option value="current">Current Month</option><option value="custom">Custom Month</option></select></label>
         ${demo ? "" : `<label class="form-field" data-quick-salary-account hidden><span>Salary bank account</span><select name="salary_account_id"><option value="">Choose a bank account</option>${accountOptions}</select><small>${accountOptions ? "This salary will increase the selected balance." : "Add a bank account in Settings first."}</small></label>`}
         ${demo ? "" : `<label class="form-field" data-quick-balance-account hidden><span data-quick-balance-label>Paid from</span><select name="balance_account_id"><option value="">Choose an account</option>${trackingOptions}<option value="untracked">Not a tracked bank account</option></select><small>Set an opening date in Settings before selecting a bank. Untracked payments do not change bank balances.</small></label>`}
@@ -68,6 +72,23 @@ function updateFields(form, resetCategory = false) {
   form.querySelector("[data-quick-goal]").hidden = type !== "investment";
   form.elements.goal_id.required = type === "investment";
   if (type !== "investment") form.elements.goal_id.value = "";
+  const estimate = form.querySelector("[data-quick-estimate]");
+  if (estimate) {
+    const { goals, holdings, estimatesAvailable } = getQuickAddContext();
+    const show = type === "investment" && ["mutual_fund", "sip", "stock"].includes(category.value);
+    estimate.hidden = !show;
+    const select = form.elements.estimate_holding_id;
+    const previous = select.value;
+    const choices = eligibleBrokerHoldings(form.elements.goal_id.value, category.value, goals, holdings);
+    select.innerHTML = `<option value="">Record without a broker estimate</option>${choices.map((holding) =>
+      `<option value="${escapeHtml(holding.id)}">${escapeHtml(holding.name)}${holding.symbol ? ` · ${escapeHtml(holding.symbol)}` : ""}</option>`).join("")}`;
+    if (choices.some((holding) => holding.id === previous)) select.value = previous;
+    select.disabled = !show || !estimatesAvailable;
+    estimate.querySelector("[data-quick-estimate-note]").textContent = !estimatesAvailable
+      ? "Apply the latest database migration to add broker estimates."
+      : choices.length ? "Only select a holding if this purchase is not already in its saved value. The estimate must be checked and removed manually after sync."
+        : "Choose a goal with a matching linked broker holding, or record without an estimate.";
+  }
   const salary = type === "income" && category.value === "salary";
   form.querySelector("[data-quick-salary]").hidden = !salary;
   const salaryAccount = form.querySelector("[data-quick-salary-account]");
@@ -89,6 +110,46 @@ function updateFields(form, resetCategory = false) {
 export function initializeQuickAddRoutes() {
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-quick-add]")) return openQuickAdd();
+    const assignEstimate = event.target.closest("[data-assign-investment-estimate]");
+    if (assignEstimate && !estimateBusy) {
+      const data = getTransactionWorkspaceData();
+      const transaction = data?.transactions?.find((item) => item.source === "quick" && item.id === assignEstimate.dataset.assignInvestmentEstimate);
+      const dialog = document.querySelector("#quick-investment-estimate-dialog");
+      const owner = getAuthenticatedUserId();
+      if (!data?.quickInvestmentEstimatesAvailable) return showToast("Investment estimates require the latest database migration.");
+      if (!transaction || !dialog || !owner) return showToast("The transaction is no longer available.");
+      const choices = eligibleBrokerHoldings(transaction.goal_id, transaction.quick_category, data.goals || [], data.holdings || []);
+      if (!choices.length) return showToast("No matching broker holding is linked to this goal.");
+      const form = dialog.querySelector("form");
+      form.elements.holding_id.innerHTML = `<option value="">Choose a holding</option>${choices.map((holding) =>
+        `<option value="${escapeHtml(holding.id)}">${escapeHtml(holding.name)}${holding.symbol ? ` · ${escapeHtml(holding.symbol)}` : ""}</option>`).join("")}`;
+      form.querySelector('[role="alert"]').hidden = true;
+      estimateAssignment = { id: transaction.id, owner };
+      dialog.showModal();
+      return;
+    }
+    if (event.target.closest("[data-cancel-investment-estimate]") && !estimateBusy) {
+      document.querySelector("#quick-investment-estimate-dialog")?.close();
+      return;
+    }
+    const resolveEstimate = event.target.closest("[data-resolve-investment-estimate]");
+    if (resolveEstimate && !estimateBusy) {
+      if (!window.confirm("Remove this estimate? The displayed investment and goal values will decrease. Do this after confirming the purchase is included in the broker's saved values, or if the estimate was incorrect.")) return;
+      const owner = getAuthenticatedUserId();
+      if (!owner) return showToast("Sign in to update this estimate.");
+      estimateBusy = true;
+      resolveEstimate.disabled = true;
+      resolveQuickInvestmentEstimate(resolveEstimate.dataset.resolveInvestmentEstimate, owner).then(() => {
+        if (getAuthenticatedUserId() === owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Investment estimate removed.");
+        }
+      }).catch((error) => {
+        console.error("Could not remove investment estimate:", error);
+        showToast(error.message || "Could not remove the estimate.");
+      }).finally(() => { estimateBusy = false; resolveEstimate.disabled = false; });
+      return;
+    }
     const demoDelete = event.target.closest("[data-demo-quick-delete]");
     if (demoDelete && getQuickAddContext().demo) {
       if (!window.confirm("Delete this sample transaction?")) return;
@@ -153,7 +214,7 @@ export function initializeQuickAddRoutes() {
         : deleteButton.hasAttribute("data-quick-suggestion-delete")
           ? "Delete this Quick Add transaction and all its match suggestions? The statement transaction will remain. This cannot be undone."
           : "Delete this quick transaction? This cannot be undone.";
-      if (!window.confirm(`${message} Its bank balance adjustment will be reversed. A remaining unmatched statement will not automatically affect the balance. Deletion is blocked if a balance is too low.`)) return;
+      if (!window.confirm(`${message} Its bank balance adjustment and any pending investment estimate will be reversed. A remaining unmatched statement will not automatically affect the balance. Deletion is blocked if a balance is too low.`)) return;
       const owner = getAuthenticatedUserId();
       const errorElement = deleteButton.closest("#quick-match-suggestions")?.querySelector("[data-quick-match-error]");
       if (errorElement) {
@@ -192,9 +253,36 @@ export function initializeQuickAddRoutes() {
     const form = event.target.closest("#quick-add-form");
     if (!form) return;
     if (event.target.name === "transaction_type") updateFields(form, true);
-    if (["category", "salary_allocation"].includes(event.target.name)) updateFields(form);
+    if (["category", "salary_allocation", "goal_id"].includes(event.target.name)) updateFields(form);
   });
   document.addEventListener("submit", async (event) => {
+    const estimateForm = event.target.closest("#quick-investment-estimate-form");
+    if (estimateForm) {
+      event.preventDefault();
+      if (estimateBusy || !estimateAssignment || !estimateForm.reportValidity()) return;
+      if (!window.confirm("Add this amount as an estimate? Only continue if the purchase is not already included in the broker's saved values.")) return;
+      const assignment = estimateAssignment;
+      const errorElement = estimateForm.querySelector('[role="alert"]');
+      const buttons = estimateForm.querySelectorAll("button");
+      estimateBusy = true;
+      buttons.forEach((button) => { button.disabled = true; });
+      errorElement.hidden = true;
+      try {
+        await setQuickInvestmentEstimate(assignment.id, estimateForm.elements.holding_id.value, assignment.owner);
+        estimateForm.closest("dialog").close();
+        if (getAuthenticatedUserId() === assignment.owner) {
+          document.dispatchEvent(new CustomEvent("financehub:refresh"));
+          showToast("Investment estimate added.");
+        }
+      } catch (error) {
+        errorElement.textContent = error.message || "Could not add the estimate.";
+        errorElement.hidden = false;
+      } finally {
+        estimateBusy = false;
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+      return;
+    }
     const form = event.target.closest("#quick-add-form");
     if (!form) return;
     event.preventDefault();
@@ -219,7 +307,9 @@ export function initializeQuickAddRoutes() {
         note: fields.note.value, budget_month: budgetMonth,
         salary_account_id: salary && !demo ? fields.salary_account_id.value : null,
         balance_account_id: !demo && !salary && fields.balance_account_id.value !== "untracked"
-          ? fields.balance_account_id.value : null
+          ? fields.balance_account_id.value : null,
+        estimate_holding_id: !demo && fields.transaction_type.value === "investment"
+          ? fields.estimate_holding_id.value || null : null
       };
       if (demo) saveDemoQuickTransaction(input);
       else {
@@ -232,7 +322,7 @@ export function initializeQuickAddRoutes() {
         showToast("Sample transaction saved. View it in Expenses.");
       } else if (!demo && getAuthenticatedUserId() === owner) {
         const activePage = getActivePage();
-        if (activePage === "expenses" && !salary && !input.balance_account_id) {
+        if (activePage === "expenses" && !salary && !input.balance_account_id && !input.estimate_holding_id) {
           document.dispatchEvent(new CustomEvent("financehub:transactions-refresh"));
         } else {
           document.dispatchEvent(new CustomEvent("financehub:refresh"));
@@ -249,6 +339,7 @@ export function initializeQuickAddRoutes() {
     }
   });
   document.addEventListener("cancel", (event) => {
+    if (event.target.id === "quick-investment-estimate-dialog" && estimateBusy) event.preventDefault();
     if (event.target.id === "quick-add-dialog" && event.target.querySelector("#quick-add-form")?.dataset.saving === "true") {
       event.preventDefault();
     }

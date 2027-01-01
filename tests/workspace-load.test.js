@@ -18,6 +18,7 @@ test("demo pages omit the sample action lab while retaining Quick Add", async ()
   try {
     const { showDemoShell, showAuthenticatedShell } = await server.ssrLoadModule("/src/app.js");
     showDemoShell();
+    for (const page of ["overview", "expenses", "investments", "goals", "retirement", "liabilities", "protection"]) {
       listeners.click({ target: { closest(selector) { return selector === "[data-page]" ? { dataset: { page } } : null; } } });
       assert.doesNotMatch(app.innerHTML, /demo-action-lab|Try sample actions/);
       assert.match(app.innerHTML, /data-quick-add/);

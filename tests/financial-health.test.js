@@ -80,6 +80,95 @@ function workspace() {
   };
 }
 
+test("investment discipline counts contributions by goal across all linked investments", () => {
+  const data = {
+    accounts: [
+      { id: "rd-1", account_type: "rd", balance_type: "asset" },
+      { id: "rd-2", account_type: "rd", balance_type: "asset" },
+      { id: "bank", account_type: "savings_account", balance_type: "asset" }
+    ],
+    retirementAccounts: [{ id: "epf", account_type: "epf" }],
+    goals: [
+      { id: "education", name: "Education", status: "active", wealth_type: "planned", target_amount: 1000, current_amount: 0,
+        linked_assets: [{ financial_account_id: "rd-1" }, { financial_account_id: "rd-2" }] },
+      { id: "emergency", name: "Emergency Fund", category: "emergency_fund", status: "active", wealth_type: "uncommitted",
+        target_amount: 1000, current_amount: 0, linked_assets: [{ financial_account_id: "bank" }] },
+      { id: "retirement", name: "Retirement", status: "active", target_amount: 1000, current_amount: 0,
+        linked_assets: [{ retirement_account_id: "epf" }] }
+    ],
+    transactions: [
+      { id: "quick", source: "quick", transaction_type: "investment", transaction_classification: "investment",
+        goal_id: "education", transaction_date: "2026-12-01", direction: "debit", amount: 100 },
+      { id: "future", source: "quick", transaction_type: "investment", goal_id: "retirement",
+        transaction_date: "2026-12-13", direction: "debit", amount: 100 }
+    ]
+  };
+  let part = calculateFinancialHealth(data, now).parts[3];
+  assert.equal(part.score, 0);
+  assert.match(part.hint, /Emergency Fund.*Retirement/);
+  assert.doesNotMatch(part.hint, /Education/);
+  data.transactions.push({ transaction_date: "2026-12-01", direction: "debit", amount: 100,
+    transaction_classification: "investment", investment_account_id: "bank" });
+  part = calculateFinancialHealth(data, now).parts[3];
+  assert.equal(part.score, 18);
+  assert.match(part.hint, /Retirement/);
+  data.transactions.push({ transaction_date: "2026-12-01", direction: "debit", amount: 100,
+    transaction_classification: "investment", investment_retirement_account_id: "epf" });
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
+});
+
+test("Quick Add investment counts for its goal without an asset and honors availability", () => {
+  const goal = { id: "education", name: "Education", status: "active", target_amount: 1000, current_amount: 0, linked_assets: [] };
+  const quick = { source: "quick", transaction_type: "investment", goal_id: goal.id,
+    transaction_date: "2026-12-01", direction: "debit", amount: 100 };
+  const data = { goals: [goal], transactions: [quick] };
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
+  assert.equal(calculateFinancialHealth({ ...data, quickTransactionsAvailable: false }, now).parts[3].score, null);
+  quick.transaction_date = "2026-11-01";
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
+  quick.transaction_date = "2026-12-13";
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 0);
+});
+
+test("matched Quick Add uses the statement investment and does not credit the wrong goal", () => {
+  const data = {
+    accounts: ["a", "b"].map((id) => ({ id, account_type: "rd", balance_type: "asset" })),
+    goals: ["a", "b"].map((id) => ({ id, name: `Goal ${id}`, status: "active", target_amount: 1000,
+      current_amount: 0, linked_assets: [{ financial_account_id: id }] })),
+    transactions: [
+      { source: "quick", transaction_type: "investment", goal_id: "a", statement_transaction_id: "statement",
+        transaction_date: "2026-12-01", direction: "debit", amount: 100 },
+      { id: "statement", transaction_date: "2026-12-01", direction: "debit", amount: 100,
+        transaction_classification: "expense", category: "fuel" }
+    ]
+  };
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 0);
+  Object.assign(data.transactions[1], { transaction_classification: "investment", category: null, investment_account_id: "b" });
+  const part = calculateFinancialHealth(data, now).parts[3];
+  assert.equal(part.score, 18);
+  assert.match(part.hint, /Goal a/);
+  assert.doesNotMatch(part.hint, /Goal b/);
+});
+
+test("shared asset contributions satisfy each linked goal and missing names are escaped", () => {
+  const data = {
+    accounts: [{ id: "shared", account_type: "rd", balance_type: "asset" }],
+    goals: ["Education", "<Emergency>"].map((name) => ({
+      name, status: "active", target_amount: 1000, current_amount: 0,
+      linked_assets: [{ financial_account_id: "shared" }]
+    })),
+    transactions: [{
+      transaction_date: "2026-12-01", direction: "debit", amount: 100,
+      transaction_classification: "investment", investment_account_id: "shared"
+    }]
+  };
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
+  data.transactions = [];
+  const html = renderFinancialHealth(calculateFinancialHealth(data, now));
+  assert.match(html, /&lt;Emergency&gt;/);
+  assert.doesNotMatch(html, /<Emergency>/);
+});
+
 test("scores a complete portfolio and checks this month's goal-linked contributions", () => {
   const data = workspace();
   const result = calculateFinancialHealth(data, now);
@@ -90,16 +179,15 @@ test("scores a complete portfolio and checks this month's goal-linked contributi
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
 });
 
-test("scores pending goal investments by missing contributions in the current month", () => {
+test("scores pending goals by missing contributions in the current month", () => {
   const data = workspace();
+  data.goals[1].name = "Savings goal";
   data.holdings = [
     { id: "fund-1", name: "Fund", holding_type: "mutual_fund" },
     { id: "stock-1", name: "Stock", holding_type: "equity" }
   ];
-  data.goals[1].linked_assets.push(
-    { investment_holding_id: "fund-1" },
-    { investment_holding_id: "stock-1" }
-  );
+  data.goals.push({ name: "Funds goal", status: "active", target_amount: 1000, current_amount: 0,
+    linked_assets: [{ investment_holding_id: "fund-1" }, { investment_holding_id: "stock-1" }] });
   data.transactions.push(
     { transaction_date: "2026-12-01", direction: "debit", amount: 100, transaction_classification: "investment", investment_holding_id: "fund-1" },
     { transaction_date: "2026-12-12", direction: "debit", amount: 100, transaction_classification: "investment", investment_holding_id: "stock-1" }
@@ -107,16 +195,22 @@ test("scores pending goal investments by missing contributions in the current mo
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
   data.transactions.at(-1).transaction_date = "2026-11-15";
   let investment = calculateFinancialHealth(data, now).parts[3];
-  assert.equal(investment.score, 18);
-  assert.match(investment.hint, /Missing this month's contribution: STOCK/);
+  assert.equal(investment.score, 25);
   data.transactions.at(-2).category = "ignore";
   investment = calculateFinancialHealth(data, now).parts[3];
+  assert.equal(investment.score, 18);
+  assert.match(investment.hint, /Funds goal/);
+  const savings = data.transactions.find((transaction) => transaction.investment_account_id === "investment-1"
+    && transaction.transaction_date === "2026-12-05");
+  savings.category = "ignore";
+  investment = calculateFinancialHealth(data, now).parts[3];
   assert.equal(investment.score, 0);
-  assert.match(investment.hint, /FUND.*STOCK/);
-  data.transactions.at(-2).category = null;
+  assert.match(investment.hint, /Savings goal.*Funds goal/);
+  savings.category = null;
   data.transactions.at(-1).transaction_date = "2026-12-13";
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
   data.transactions.at(-1).transaction_date = "2026-12-12";
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
   data.transactions.at(-1).direction = "credit";
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
   data.transactions.at(-1).direction = "debit";
@@ -139,30 +233,37 @@ test("recognizes each current-month recurring deposit transaction", () => {
   assert.equal(investment.hint, "");
 });
 
-test("excludes emergency, unassigned, achieved and retirement assets from contribution checks", () => {
-  const data = workspace();
-  data.accounts.push(
-    { id: "emergency", name: "Emergency", account_type: "savings_account", balance_type: "asset" },
-    { id: "achieved", name: "Achieved", account_type: "fd", balance_type: "asset" },
-    { id: "unassigned", name: "Unassigned", account_type: "rd", balance_type: "asset" }
-  );
-  data.retirementAccounts = [{ id: "retirement", account_type: "epf" }];
-  data.goals[0].linked_assets.push({ financial_account_id: "emergency", contribution_value: 0 });
-  data.goals.push(
-    { status: "active", name: "Emergency reserve", target_amount: 100, current_amount: 0, linked_assets: [{ financial_account_id: "emergency" }] },
-    { status: "active", target_amount: 100, current_amount: 100, linked_assets: [{ financial_account_id: "achieved" }] },
-    { status: "active", target_amount: 100, current_amount: 0, linked_assets: [{ retirement_account_id: "retirement" }] },
-    { status: "active", target_amount: 200000, current_amount: 100000, linked_assets: [{ financial_account_id: "investment-1" }] }
-  );
+test("includes emergency and retirement goals while excluding unassigned, achieved and archived goals", () => {
+  const data = {
+    accounts: ["emergency", "achieved", "unassigned", "archived"].map((id) => ({
+      id, account_type: "rd", balance_type: "asset"
+    })),
+    retirementAccounts: [{ id: "retirement", account_type: "epf" }],
+    goals: [
+      { name: "Emergency fund", category: "emergency_fund", status: "active", target_amount: 100, current_amount: 0,
+        linked_assets: [{ financial_account_id: "emergency" }] },
+      { name: "Achieved", status: "active", target_amount: 100, current_amount: 100,
+        linked_assets: [{ financial_account_id: "achieved" }] },
+      { name: "Archived", status: "archived", target_amount: 100, current_amount: 0,
+        linked_assets: [{ financial_account_id: "archived" }] },
+      { name: "Retirement", status: "active", target_amount: 100, current_amount: 0,
+        linked_assets: [{ retirement_account_id: "retirement" }] }
+    ],
+    transactions: [
+      { transaction_date: "2026-12-01", direction: "debit", amount: 100,
+        transaction_classification: "investment", investment_account_id: "emergency" },
+      { transaction_date: "2026-12-01", direction: "debit", amount: 100,
+        transaction_classification: "investment", investment_retirement_account_id: "retirement" }
+    ]
+  };
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
   data.transactions = [];
-  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
-  data.goals[1].current_amount = 200000;
-  data.goals.at(-1).current_amount = 200000;
-  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
-  data.goals = [data.goals[0]];
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 0);
-  data.accounts = [];
+  data.goals[3].current_amount = 100;
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 18);
+  data.goals[0].current_amount = 100;
+  assert.equal(calculateFinancialHealth(data, now).parts[3].score, 25);
+  data.goals = [];
   assert.equal(calculateFinancialHealth(data, now).parts[3].score, 0);
 });
 
@@ -253,6 +354,21 @@ test("handles emergency and full EMI payment boundaries", () => {
       && transaction.transaction_classification === "emi").amount = emi;
     assert.equal(calculateFinancialHealth(data, now).parts[2].score, score);
   }
+});
+
+test("does not mark an EMI missing before its recorded due date", () => {
+  const data = workspace();
+  data.transactions = data.transactions.filter((transaction) => transaction.liability_id !== "loan-1");
+  data.liabilities[0].next_due_date = "2026-12-13";
+  assert.equal(calculateFinancialHealth(data, now).parts[2].score, 25);
+  data.liabilities[0].next_due_date = "2026-12-12";
+  let debt = calculateFinancialHealth(data, now).parts[2];
+  assert.equal(debt.score, 0);
+  assert.match(debt.hint, /missing or below/i);
+  data.liabilities[0].next_due_date = null;
+  debt = calculateFinancialHealth(data, now).parts[2];
+  assert.equal(debt.score, 0);
+  assert.match(debt.hint, /missing or below/i);
 });
 
 test("matched quick entries do not double-count a partial EMI", () => {
@@ -547,7 +663,7 @@ test("shows simple category scores and missing-data explanations", () => {
   assert.match(card, /18 \/ 20/);
   assert.match(card, /Missing: Life insurance/);
   assert.match(card, /Record salary for this month/);
-  assert.match(card, /No investments found in Investments/);
+  assert.match(card, /No goal-linked investments found/);
   assert.match(card, /18 \/ 100/);
   assert.match(card, /Based on available data/);
   assert.doesNotMatch(card, /Need a positive 3-month average|health-note-error/);

@@ -44,6 +44,7 @@ import { lockIncome, unlockIncome } from "../src/lib/income-privacy.js";
 import { formatGoalName, normalizeName } from "../src/lib/name-formatting.js";
 import { applyLinkedSalaryBudget } from "../src/models/quick-statement-matching.js";
 import { calculateOverviewAllocationDetails, validateGoalDates } from "../src/models/goals.js";
+import { localDate } from "../src/models/quick-transaction.js";
 
 test("settings exposes bank account controls without exposing them in demo mode", () => {
   const account = { id: "bank-1", name: "Legacy <bank>", account_type: "bank", balance_type: "asset", balance: 100 };
@@ -103,6 +104,25 @@ test("private overview does not display sample review transactions", () => {
   assert.match(html, /data-page="expenses">Open Expenses/);
 });
 
+test("overview liability breakdown shows each outstanding principal", () => {
+  const html = renderDashboard({ demo: false, data: { liabilities: [
+    { name: "Home <loan>", outstanding_principal: 125.25 },
+    { name: "Car loan", outstanding_principal: 50 },
+    { name: "Paid loan", outstanding_principal: 0 }
+  ] } });
+  const card = html.match(/<div class="metric-box-label">Liabilities<\/div>[^]*?<\/details>/)[0];
+  assert.match(card, /₹175\.25/);
+  assert.match(card, /<summary>View breakdown<\/summary>/);
+  assert.match(card, /Home &lt;loan&gt;<\/span><strong class="negative-text">₹125\.25/);
+  assert.match(card, /Car loan<\/span><strong class="negative-text">₹50/);
+  assert.match(card, /Paid loan<\/span><strong class="negative-text">₹0/);
+
+  const empty = renderDashboard({ demo: false, data: { liabilities: [] } });
+  assert.match(empty, /No liabilities recorded\./);
+  const demo = renderDashboard({ demo: true });
+  assert.match(demo, /Sample loan<\/span><strong class="negative-text">₹1,00,000/);
+});
+
 test("expenses heading is consistent in private, demo, and setup views", () => {
   for (const context of [
     { demo: true },
@@ -145,6 +165,66 @@ test("overview monthly outflows continue to include all recorded outflows once",
   assert.deepEqual(calculateMonthlySalaryBalance(transactions, month), { salary: 1200.75, outflows: 395.25, pending: 805.5 });
   const html = renderDashboard({ demo: false, data: { transactions } });
   assert.match(html, /metric-box-label">Monthly Outflows<\/div>\s*<div class="metric-box-value">₹395\.25<\/div>/);
+});
+
+test("overview uses saved balances without deducting historical transactions again", () => {
+  const now = new Date();
+  const today = localDate(now);
+  const future = localDate(new Date(now.getFullYear() + 1, now.getMonth(), 1));
+  const expense = (id, amount, fields = {}) => ({
+    id, amount, direction: "debit", transaction_date: today, category: "groceries", ...fields
+  });
+  const data = {
+    accounts: [
+      { id: "bank", account_type: "bank", balance_type: "asset", balance: 1000.25 },
+      { id: "savings", account_type: "savings_account", balance_type: "asset", balance: 250 },
+      { id: "deposit", account_type: "fd", balance_type: "asset", balance: 400 },
+      { id: "other", account_type: "other", balance_type: "asset", balance: 200 }
+    ],
+    retirementAccounts: [{ balance: 300 }],
+    liabilities: [{ outstanding_principal: 100 }],
+    transactions: [
+      expense("statement", 100.25),
+      expense("matched", 100.25, { source: "quick", statement_transaction_id: "statement" }),
+      expense("quick", 20, { source: "quick", transaction_type: "expense" }),
+      expense("parent", 500, { category: "ignore" }),
+      expense("split", 30, { split_parent_id: "parent" }),
+      expense("previous", 40, { transaction_date: "2020-01-01" }),
+      expense("future", 1000, { transaction_date: future }),
+      expense("ignored", 1000, { category: "ignore" }),
+      expense("emi", 1000, { category: null, liability_id: "loan" }),
+      expense("investment", 1000, { category: null, investment_account_id: "deposit" }),
+      expense("insurance", 1000, { category: null, protection_category: "health_insurance" }),
+      expense("income", 1000, { category: null, direction: "credit" })
+    ]
+  };
+  const html = renderDashboard({ demo: false, data });
+  assert.match(html, /Savings &amp; Bank Balances<\/span><strong class="">₹1,250\.25/);
+  assert.doesNotMatch(html, /Recorded expenses through today/);
+  assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹1,850\.25/);
+  assert.match(html, /metric-box-label">Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹2,050\.25/);
+  assert.match(html, /transactions may not yet be reflected in bank balances/);
+  assert.equal(data.accounts[0].balance, 1000.25);
+});
+
+test("overview displays saved balances when transaction data is unavailable", () => {
+  for (const flags of [
+    { transactionsAvailable: false },
+    { quickTransactionsAvailable: false },
+    { transactionClassificationsAvailable: false }
+  ]) {
+    const html = renderDashboard({ demo: false, data: { accounts: [
+      { account_type: "bank", balance_type: "asset", balance: 100 }
+    ], ...flags } });
+    assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹100/);
+    assert.match(html, /metric-box-label">Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹100/);
+  }
+  const html = renderDashboard({ demo: false, data: {
+    accounts: [{ account_type: "bank", balance_type: "asset", balance: 100 }],
+    transactions: [{ transaction_date: localDate(), direction: "debit", category: "fuel", amount: 140 }]
+  } });
+  assert.match(html, /Savings &amp; Bank Balances<\/span><strong class="">₹100/);
+  assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹100/);
 });
 
 test("overview yearly income uses allocated months while spending uses transaction dates", async () => {
@@ -280,10 +360,10 @@ test("overview breakdown reconciles shared goal allocations and includes emergen
   assert.equal(Math.round((allocation.planned + allocation.uncommitted) * 100), Math.round(allocation.total * 100));
   const html = renderDashboard({ demo: false, data });
   assert.match(html, /Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹1,700\.02/);
-  assert.match(html, /Assets \(including Emergency Fund\)<\/span><strong class="positive-text">₹1,500\.02/);
+  assert.match(html, /Assets \(excluding retirement\)<\/span><strong class="positive-text">₹1,500\.02/);
   assert.match(html, /Retirement Fund<\/span><strong class="positive-text">₹300/);
   assert.match(html, /Outstanding Liabilities<\/span><strong class="negative-text">−₹100/);
-  assert.match(html, /Emergency Fund \(included in other categories\)<\/span><strong class="">₹250/);
+  assert.match(html, /Emergency Fund \(saved allocation\)<\/span><strong class="">₹250/);
   assert.match(html, /metric-box-label">Liabilities<\/div>\s*<div class="metric-box-value negative-text">₹100/);
   assert.match(html, /metric-box-label">Emergency Fund<\/div>\s*<div class="metric-box-value positive-text">₹250/);
   assert.match(html, /metric-box-label">Retirement Fund<\/div>\s*<div class="metric-box-value positive-text">₹300/);
@@ -1151,7 +1231,7 @@ test("dashboard includes emergency funding in assets and separates retirement", 
   });
 
   assert.match(html, /metric-box-label">Assets<\/div>\s*<div class="metric-box-value positive-text">₹1,50,000/);
-  assert.match(html, /Emergency Fund \(included in other categories\)<\/span><strong class="">₹35,000/);
+  assert.match(html, /Emergency Fund \(saved allocation\)<\/span><strong class="">₹35,000/);
   assert.match(html, /Retirement Fund<\/span><strong class="positive-text">₹25,000/);
   assert.match(html, /metric-box-label">Net Worth<\/div>\s*<div class="metric-box-value positive-text">₹1,65,000/);
   assert.doesNotMatch(html, /Protection summary|Tracked assets|Month-over-month/);

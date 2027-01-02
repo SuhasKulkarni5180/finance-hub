@@ -11,7 +11,9 @@ const safeServerErrors = new Set([
   "KITE_CALLBACK_URL must point to the kite-callback Edge Function.",
   "KITE_CALLBACK_URL must use HTTPS outside local development.",
   "Connect a Zerodha account before syncing.",
-  "No Kite connection found. Please connect to Zerodha first."
+  "No Kite connection found. Please connect to Zerodha first.",
+  "Your Kite session has expired. Use Sync holdings to sign in to Zerodha again, then retry Coin sync.",
+  "Kite denied access to Coin data. Check your Kite API app permissions and subscription."
 ]);
 
 async function reportFunctionError(error) {
@@ -27,7 +29,9 @@ async function reportFunctionError(error) {
   const message = payload?.error;
   const missingKiteSetting = typeof message === "string"
     && /^Missing server environment variable: KITE_(API_KEY|API_SECRET|CALLBACK_URL|APP_URL|TOKEN_ENCRYPTION_KEY)$/.test(message);
-  if (safeServerErrors.has(message) || missingKiteSetting) throw new Error(message, { cause: error });
+  const failedCoinRequest = typeof message === "string"
+    && /^Kite (Coin mutual-fund holdings|SIPs|orders) request failed \(HTTP \d{3}\)\.$/.test(message);
+  if (safeServerErrors.has(message) || missingKiteSetting || failedCoinRequest) throw new Error(message, { cause: error });
   if (response.status === 401) throw new Error("Zerodha connection was not authorized. Sign in again and check the server configuration.", { cause: error });
   throw new Error(`Zerodha service failed (HTTP ${response.status}). Check the Kite Edge Function logs.`, { cause: error });
 }

@@ -1,5 +1,6 @@
-import { getInvestmentAssetRecords, getPolicyInsuranceType, isBankAssetAccount, isHealthInsuranceType, isIgnoredTransaction, isLiabilityPayment, isLifeInsuranceType, isMotorInsuranceType, isTermInsuranceType, salaryForMonth, transactionCashflowMonth } from "./finance.js";
-import { getEmergencyFund, isGoalAchieved } from "./goals.js";
+import { getPolicyInsuranceType, isHealthInsuranceType, isIgnoredTransaction, isLiabilityPayment, isLifeInsuranceType, isMotorInsuranceType, isTermInsuranceType, salaryForMonth, transactionCashflowMonth } from "./finance.js";
+import { getEmergencyFund } from "./goals.js";
+import { calculateInvestmentDiscipline } from "./funding-schedule.js";
 
 function monthKey(date, offset = 0) {
   const month = new Date(date.getFullYear(), date.getMonth() + offset, 1);
@@ -51,100 +52,6 @@ export function netWorthChange(current, snapshots = [], now = new Date()) {
   const previousValue = previous && Number(previous.net_worth);
   if (!previous || !Number.isFinite(previousValue) || previousValue <= 0 || !Number.isFinite(current)) return null;
   return (current - previousValue) / previousValue * 100;
-}
-
-function investmentDiscipline(data, now) {
-  const investments = [
-    ...getInvestmentAssetRecords(data),
-    ...(data.accounts || []).filter(isBankAssetAccount).map((record) => ({ record, recordKind: "account" })),
-    ...(data.retirementAccounts || []).map((record) => ({ record, recordKind: "retirement" }))
-  ];
-  const transactions = data.transactions || [];
-  const today = dateKey(now);
-  const month = monthKey(now);
-  const investmentDebit = (transaction) => {
-    const date = String(transaction.transaction_date || "");
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today
-      && transaction.direction === "debit" && !isIgnoredTransaction(transaction)
-      && (!transaction.transaction_classification || transaction.transaction_classification === "investment")
-      && validAmount(transaction.amount) > 0;
-  };
-  const isNonRetirementQuickInvestment = (transaction) => transaction.source === "quick"
-    && transaction.transaction_type === "investment" && !["epf", "nps"].includes(transaction.quick_category);
-  const quickGoalIds = new Set(transactions.filter((transaction) => isNonRetirementQuickInvestment(transaction)
-    && transaction.goal_id && investmentDebit(transaction))
-    .map((transaction) => transaction.goal_id));
-  const assigned = (data.goals || []).filter((goal) => goal.status === "active").map((goal) => ({
-    goal,
-    investments: investments.filter(({ record, recordKind }) => {
-      const field = recordKind === "account" ? "financial_account_id"
-        : recordKind === "holding" ? "investment_holding_id" : "retirement_account_id";
-      return record.id && (goal.linked_assets || []).some((asset) => asset[field] === record.id);
-    })
-  })).filter(({ goal, investments: linked }) => linked.length || (goal.id && quickGoalIds.has(goal.id)));
-  if (!assigned.length) {
-    if (data.transactionsAvailable === false || data.quickTransactionsAvailable === false) {
-      return { score: null, hint: "Investment transaction data is unavailable." };
-    }
-    return { score: 0, hint: investments.length ? "Assign an investment to an active goal." : "No goal-linked investments found." };
-  }
-  if (assigned.some(({ goal }) => (
-    !(validAmount(goal.target_amount) > 0) || validAmount(goal.current_amount) === null
-  ))) return { score: null, hint: "Check the target and current value of your investment goals." };
-
-  const pending = assigned.filter(({ goal }) => !isGoalAchieved(goal));
-  if (!pending.length) return { score: 25, hint: "" };
-  const comparisons = new Map((data.retirementBalanceComparisons || [])
-    .map((comparison) => [comparison.retirement_account_id, comparison]));
-  const evaluations = pending.map(({ goal, investments: linked }) => {
-    const retirement = linked.filter(({ recordKind }) => recordKind === "retirement");
-    const other = linked.filter(({ recordKind }) => recordKind !== "retirement");
-    const needsContribution = other.length > 0 || !linked.length;
-    const transactionAvailable = data.transactionsAvailable !== false && data.quickTransactionsAvailable !== false
-      && (!other.some(({ recordKind }) => recordKind === "account") || data.investmentContributionsAvailable !== false)
-      && (!other.some(({ recordKind }) => recordKind === "holding") || data.investmentHoldingsAvailable !== false);
-    const contributed = needsContribution && transactionAvailable && transactions.some((transaction) => {
-      if (!investmentDebit(transaction) || String(transaction.transaction_date).slice(0, 7) !== month) return false;
-      if (transaction.source === "quick") return isNonRetirementQuickInvestment(transaction)
-        && Boolean(goal.id) && transaction.goal_id === goal.id;
-      return other.some(({ record, recordKind }) => transaction[recordKind === "account"
-        ? "investment_account_id" : "investment_holding_id"] === record.id);
-    });
-    const growth = retirement.map(({ record }) => {
-      const comparison = comparisons.get(record.id);
-      const previous = validAmount(comparison?.previous_balance);
-      const current = validAmount(comparison?.current_balance);
-      const balance = validAmount(record.balance);
-      if (data.retirementBalanceComparisonsAvailable === false || previous === null
-          || current === null || balance === null || current !== balance) return null;
-      return current > previous;
-    });
-    return {
-      goal,
-      retirementOnly: retirement.length > 0 && !needsContribution,
-      mixed: retirement.length > 0 && needsContribution,
-      met: contributed || growth.includes(true),
-      unknownRetirement: growth.includes(null),
-      unknownTransactions: needsContribution && !transactionAvailable
-    };
-  });
-  const unknown = evaluations.filter((entry) => !entry.met && (entry.unknownRetirement || entry.unknownTransactions));
-  const missing = evaluations.filter((entry) => !entry.met && !entry.unknownRetirement && !entry.unknownTransactions);
-  const names = (items) => items.map(({ goal }) => String(goal.name || "").trim() || "Unnamed goal").join(", ");
-  const retirementMissing = missing.filter((entry) => entry.retirementOnly);
-  const mixedMissing = missing.filter((entry) => entry.mixed);
-  const contributionMissing = missing.filter((entry) => !entry.retirementOnly && !entry.mixed);
-  const hints = [];
-  if (contributionMissing.length) hints.push(`Missing this month's contribution for goals: ${names(contributionMissing)}.`);
-  if (retirementMissing.length) hints.push(`No increase in the latest retirement balance for goals: ${names(retirementMissing)}.`);
-  if (mixedMissing.length) hints.push(`No current-month contribution or latest retirement balance increase for goals: ${names(mixedMissing)}.`);
-  if (unknown.some((entry) => entry.unknownRetirement)) {
-    hints.push(`Retirement balance comparison is unavailable for goals: ${names(unknown.filter((entry) => entry.unknownRetirement))}. Update the EPF or NPS balance to compare it with the previously saved value.`);
-  }
-  if (unknown.some((entry) => entry.unknownTransactions)) hints.push("Investment transaction links are unavailable.");
-  if (unknown.length) return { score: null, hint: hints.join(" ") };
-  const score = proportionalScore(pending.length - missing.length, pending.length, 25);
-  return { score, hint: hints.join(" ") };
 }
 
 export function calculateFinancialHealth(data, now = new Date()) {
@@ -214,12 +121,12 @@ export function calculateFinancialHealth(data, now = new Date()) {
   const missingInsurance = insuranceItems.filter((item) => item.score === 0).map((item) => item.label);
   const insuranceHint = missingInsurance.length ? `Missing: ${missingInsurance.join(", ")}.` : "";
 
-  const investment = investmentDiscipline(data, now);
+  const investment = calculateInvestmentDiscipline(data, now);
   const parts = [
     { label: "Emergency fund", score: emergency, max: 30, hint: emergencyHint, detail: "Emergency goal funds as a proportion of six months of average salary from up to 3 recorded salary months." },
     { label: "Insurance protection", score: insurance, max: 20, hint: insuranceHint, detail: "Points for recorded health, term, life and vehicle insurance policies." },
     { label: "Debt management", score: debt, max: 25, hint: debtHint, detail: "Requires this month's salary; scores the proportion of due EMI amounts paid through today." },
-    { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Equal points for each active, under-target goal with a current-month non-retirement contribution or latest EPF/NPS balance increase.", displayUnavailable: true }
+    { label: "Investment discipline", score: investment.score, max: 25, hint: investment.hint, detail: "Average completion of installments due in the current and previous two months, capped per installment. Flexible and completed goals are excluded; EPF/NPS use latest balance growth.", displayUnavailable: true }
   ];
   const score = Math.round(parts.reduce((sum, part) => sum + (part.score ?? 0), 0) * 10) / 10;
   return { score, parts, insuranceItems, incomplete: parts.some((part) => part.score === null) || missingPayments.length > 0 };

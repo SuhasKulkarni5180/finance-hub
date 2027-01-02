@@ -167,6 +167,12 @@ test("Zerodha service reports safe function errors without exposing unexpected r
     ));
     response = new Response("not JSON", { status: 502 });
     await assert.rejects(runZerodhaAction("connect"), /HTTP 502/);
+    response = Response.json({ error: "Your Kite session has expired. Use Sync holdings to sign in to Zerodha again, then retry Coin sync." }, { status: 400 });
+    await assert.rejects(runZerodhaAction("sync-coin"), /Your Kite session has expired.*Sync holdings/);
+    response = Response.json({ error: "Kite denied access to Coin data. Check your Kite API app permissions and subscription." }, { status: 400 });
+    await assert.rejects(runZerodhaAction("sync-coin"), /Kite denied access.*permissions/);
+    response = Response.json({ error: "Kite Coin mutual-fund holdings request failed (HTTP 503)." }, { status: 400 });
+    await assert.rejects(runZerodhaAction("sync-coin"), /holdings request failed \(HTTP 503\)/);
   } finally {
     if (client) await client.auth.dispose();
     await server.close();
@@ -713,6 +719,40 @@ test("changing from savings to a deposit restores mandatory goal selection", asy
   }
 });
 
+test("funding schedule saves enforce the current session and surface RPC failures", async () => {
+  const originalUrl = process.env.VITE_SUPABASE_URL;
+  const originalKey = process.env.VITE_SUPABASE_ANON_KEY;
+  process.env.VITE_SUPABASE_URL = "https://example.invalid";
+  process.env.VITE_SUPABASE_ANON_KEY = "synthetic-public-key";
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  try {
+    const { getSupabaseClient } = await server.ssrLoadModule("/src/lib/supabase.js");
+    const { saveInvestmentFundingSchedule } = await server.ssrLoadModule("/src/services/finance.js");
+    const client = getSupabaseClient();
+    client.auth.getUser = async () => ({ data: { user: { id: "owner" } }, error: null });
+    let rpcError = null;
+    const calls = [];
+    client.rpc = async (name, args) => { calls.push({ name, args }); return { error: rpcError }; };
+    const schedule = { frequency: "monthly", amount: 100, first_due_date: "2027-01-05" };
+    await assert.rejects(saveInvestmentFundingSchedule("asset", schedule, "other"), /session changed/);
+    assert.equal(calls.length, 0);
+    await saveInvestmentFundingSchedule("asset", schedule, "owner");
+    assert.deepEqual(calls[0], { name: "save_investment_funding_schedule", args: {
+      p_asset_id: "asset", p_frequency: "monthly", p_amount: 100, p_first_due_date: "2027-01-05"
+    } });
+    rpcError = { code: "PGRST202" };
+    await assert.rejects(saveInvestmentFundingSchedule("asset", schedule, "owner"), /latest database migration/);
+    rpcError = new Error("Write failed");
+    await assert.rejects(saveInvestmentFundingSchedule("asset", schedule, "owner"), /Write failed/);
+  } finally {
+    await server.close();
+    if (originalUrl === undefined) delete process.env.VITE_SUPABASE_URL;
+    else process.env.VITE_SUPABASE_URL = originalUrl;
+    if (originalKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
+    else process.env.VITE_SUPABASE_ANON_KEY = originalKey;
+  }
+});
+
 test("loads linked goals without depending on the removed health settings", async () => {
   const originalUrl = process.env.VITE_SUPABASE_URL;
   const originalKey = process.env.VITE_SUPABASE_ANON_KEY;
@@ -748,15 +788,17 @@ test("loads linked goals without depending on the removed health settings", asyn
       retirement_balance_comparisons: [{ retirement_account_id: "epf", previous_balance: 100, current_balance: 150 }],
       protection_policies: [{ category: "term_insurance", coverage_amount: 13000000 }]
     };
+    records.investment_funding_schedules = [{ goal_asset_id: "asset-1", frequency: "flexible", amount: null, first_due_date: null }];
     const writes = [];
     const accessedTables = [];
     let comparisonError = null;
     let estimateError = null;
+    let fundingError = null;
     client.from = (table) => {
       accessedTables.push(table);
       let columns;
       const result = () => ({ data: table === "profiles" || columns === "*" ? records[table] ?? [] : [],
-        error: table === "retirement_balance_comparisons" ? comparisonError
+        error: table === "investment_funding_schedules" ? fundingError : table === "retirement_balance_comparisons" ? comparisonError
           : table === "quick_transactions" && columns === "estimate_holding_id,estimate_active" ? estimateError : null });
       const query = {
         select(value) { columns = value; return this; },
@@ -778,6 +820,8 @@ test("loads linked goals without depending on the removed health settings", asyn
     assert.equal(workspace.goals[0].linked_assets[0].id, "asset-1");
     assert.equal(workspace.retirementBalanceComparisonsAvailable, true);
     assert.equal(workspace.retirementBalanceComparisons[0].current_balance, 150);
+    assert.equal(workspace.fundingSchedulesAvailable, true);
+    assert.equal(workspace.fundingSchedules[0].frequency, "flexible");
     assert.match(renderDashboard({ demo: false, data: workspace }), /Synthetic Goal/);
     assert.equal(writes.some((item) => item.table === "financial_health_snapshots"), false);
     assert.equal(accessedTables.some((table) => table.startsWith("financial_health_")), false);
@@ -811,6 +855,13 @@ test("loads linked goals without depending on the removed health settings", asyn
     estimateError = Object.assign(new Error("Estimate probe failed"), { code: "OTHER" });
     await assert.rejects(loadFinanceWorkspace(), /Estimate probe failed/);
     estimateError = null;
+    fundingError = { code: "PGRST205", message: "investment_funding_schedules not found" };
+    const withoutFunding = await loadFinanceWorkspace();
+    assert.equal(withoutFunding.fundingSchedulesAvailable, false);
+    assert.deepEqual(withoutFunding.fundingSchedules, []);
+    fundingError = Object.assign(new Error("Funding schedule load failed"), { code: "OTHER" });
+    await assert.rejects(loadFinanceWorkspace(), /Funding schedule load failed/);
+    fundingError = null;
     comparisonError = { code: "PGRST205", message: "Table not found" };
     const withoutMigration = await loadFinanceWorkspace();
     assert.equal(withoutMigration.retirementBalanceComparisonsAvailable, false);

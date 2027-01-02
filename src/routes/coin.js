@@ -18,8 +18,13 @@ export function initializeCoinRoutes() {
 
     try {
       const result = await runZerodhaAction("sync-coin");
+      if (result.warnings?.some((warning) => warning.startsWith("Holdings sync failed:"))) {
+        throw new Error("Coin holdings could not be synced. Use Sync holdings to renew your Kite login, then retry Coin sync.");
+      }
       document.dispatchEvent(new CustomEvent("financehub:refresh"));
-      const message = `Coin synced: ${result.holdingsCount ?? 0} mutual fund holdings, ${result.sipCount ?? 0} SIPs.`;
+      const message = result.warnings?.length > 0
+        ? `Coin holdings synced: ${result.holdingsCount ?? 0} mutual fund holdings. Some Coin data could not be synced.`
+        : `Coin synced: ${result.holdingsCount ?? 0} mutual fund holdings, ${result.sipCount ?? 0} SIPs.`;
       const warnings = result.warnings?.length > 0 ? ` Warnings: ${result.warnings.join("; ")}` : "";
       showToast(message + warnings);
     } catch (error) {

@@ -120,10 +120,10 @@ export function renderFinancialHealthGuide(score = "") {
     </section>
     <section class="card info-card">
       <h2>Investment discipline: 25 points</h2>
-      <p>For each active, under-target goal with a linked investment or a recorded Quick Add investment, the app checks this month's contributions to non-retirement investments through today. For linked EPF and NPS accounts, it instead compares the latest saved balance with the preceding saved balance; an increase satisfies the goal even in later months. The previous saved value is captured when an existing retirement balance is updated, including by EPF passbook import.</p>
-      <p>Planned, uncommitted and emergency goals are included. One qualifying contribution or retirement balance increase satisfies its goal. Quick Add non-retirement investment entries count for their selected goal. When matched to a statement, the statement's investment classification and linked asset determine the goal.</p>
-      <p>Points = 25 × number of under-target goals meeting their check ÷ total eligible under-target goals. Each eligible goal has equal weight.</p>
-      <p>No goal-linked investments earns 0 points. If all assigned goals are fully funded, the score is 25. Invalid goal values, unavailable transaction links, or an unavailable retirement balance comparison for an otherwise unmet goal prevent calculation. Existing balances are not backfilled; update a retirement balance to establish a comparison.</p>
+      <p>Configure a funding schedule per investment in Investments: monthly, quarterly, yearly, or flexible. Existing investments require setup; amounts and dates are never assumed. Only assets linked to active, under-target goals are checked, and shared assets count once. Flexible funding does not affect discipline.</p>
+      <p>For the current and previous two calendar months, check only installments whose due date has arrived. Each completion is paid amount ÷ expected amount, capped at 100%. Payments after the previous due date through this due date count; late payments and overpayments do not make up other installments. Due days beyond a month's end use its last day. Changing a schedule recalculates this window.</p>
+      <p>Points = 25 × average installment completion. For EPF/NPS, each latest balance-growth check contributes one completion (100% for an increase, 0% otherwise), not a monthly contribution requirement. Missing comparison data prevents calculation.</p>
+      <p>Statement investment links identify the asset. Quick Add entries use their selected broker holding; goal-only entries count only when the goal has exactly one non-retirement asset. Matched entries count once using the statement amount and classification. Missing schedules or required data show N/A. If nothing is due, show No scheduled contributions due, not automatic full points.</p>
     </section>`;
 }
 

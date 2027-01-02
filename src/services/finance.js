@@ -314,6 +314,26 @@ async function loadRetirementBalanceComparisons() {
   }
 }
 
+export async function saveInvestmentFundingSchedule(assetId, schedule, expectedUserId) {
+  const owner = await getOwnerId();
+  if (owner !== expectedUserId) throw new Error("Your session changed. Sign in and try again.");
+  const { error } = await getSupabaseClient().rpc("save_investment_funding_schedule", {
+    p_asset_id: assetId, p_frequency: schedule.frequency, p_amount: schedule.amount,
+    p_first_due_date: schedule.first_due_date
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") throw new Error("Funding schedules require the latest database migration.");
+  if (error) throw error;
+}
+
+async function loadFundingSchedules() {
+  try {
+    return { available: true, rows: await listOwned("investment_funding_schedules") };
+  } catch (error) {
+    if (error?.code === "42P01" || error?.code === "PGRST205") return { available: false, rows: [] };
+    throw error;
+  }
+}
+
 export const listMonthlyCashflow = () => listOwned("monthly_cashflow", "period_start");
 export const createMonthlyCashflow = (values) => createOwned("monthly_cashflow", values);
 export const updateMonthlyCashflow = (id, values) => updateOwned("monthly_cashflow", id, values);
@@ -382,7 +402,8 @@ export async function loadFinanceWorkspace() {
     transactionState,
     goalAssetValues,
     allocations,
-    contributions
+    contributions,
+    fundingScheduleState
   ] = await Promise.all([
     getProfile(),
     listFinancialAccounts(),
@@ -396,7 +417,8 @@ export async function loadFinanceWorkspace() {
     loadBankTransactions(),
     listGoalAssetValues(),
     listOwned("asset_allocations"),
-    listOwned("goal_contributions", "contributed_on")
+    listOwned("goal_contributions", "contributed_on"),
+    loadFundingSchedules()
   ]);
 
   const estimates = new Map();
@@ -464,6 +486,8 @@ export async function loadFinanceWorkspace() {
     incomeCategoriesAvailable: transactionState.incomeCategoriesAvailable,
     liabilityPaymentsAvailable: transactionState.liabilityPaymentsAvailable,
     goalContributions: contributions,
+    fundingSchedules: fundingScheduleState.rows,
+    fundingSchedulesAvailable: fundingScheduleState.available,
     goalAssetValues: adjustedGoalAssets
   };
 }

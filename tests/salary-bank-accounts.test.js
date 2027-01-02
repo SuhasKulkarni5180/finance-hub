@@ -3,6 +3,61 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
+test("funding schedules persist per asset with ownership, validation and deletion safeguards", async () => {
+  const db = new PGlite();
+  const owner = "00000000-0000-4000-8000-000000000001";
+  const other = "00000000-0000-4000-8000-000000000002";
+  try {
+    await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth; create table auth.users(id uuid primary key, raw_user_meta_data jsonb);
+      create function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      $$;
+      grant usage on schema auth to authenticated;
+      grant execute on function auth.uid() to authenticated;`);
+    const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter((name) => name.endsWith(".sql")).sort();
+    for (const migration of migrations) await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    await db.query("insert into auth.users(id) values ($1),($2)", [owner, other]);
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    const account = (await db.query("select public.save_manual_bank_account(null,'HDFC Bank','1234',100,null) as id")).rows[0].id;
+    const asset = (await db.query("select id from public.goal_assets where financial_account_id=$1", [account])).rows[0].id;
+    const save = (frequency, amount, date) => db.query("select public.save_investment_funding_schedule($1,$2,$3,$4)", [asset, frequency, amount, date]);
+    assert.equal((await db.query("select count(*)::int as n from public.investment_funding_schedules")).rows[0].n, 0);
+    await assert.rejects(save("monthly", 0, "2027-01-05"), /positive installment/);
+    await assert.rejects(save("monthly", 0.001, "2027-01-05"), /positive installment/);
+    await assert.rejects(save("monthly", 100, null), /positive installment/);
+    await assert.rejects(save("weekly", 100, "2027-01-05"), /frequency/);
+    await save("monthly", 100, "2027-01-05");
+    let row = (await db.query("select * from public.investment_funding_schedules")).rows[0];
+    assert.equal(row.frequency, "monthly");
+    assert.equal(Number(row.amount), 100);
+    assert.equal(row.first_due_date.toISOString().slice(0, 10), "2027-01-05");
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [other]);
+    await db.exec("set role authenticated");
+    assert.equal((await db.query("select count(*)::int as n from public.investment_funding_schedules")).rows[0].n, 0);
+    await assert.rejects(save("flexible", null, null), /investment is unavailable/);
+    await db.exec("reset role");
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    await db.exec("set role authenticated");
+    await save("flexible", 100, "2027-01-05");
+    row = (await db.query("select * from public.investment_funding_schedules")).rows[0];
+    assert.equal(row.amount, null);
+    assert.equal(row.first_due_date, null);
+    const goal = (await db.query("insert into public.financial_goals(user_id,name,target_amount) values ($1,'Goal',1000) returning id", [owner])).rows[0].id;
+    await db.query("insert into public.asset_allocations(user_id,goal_id,goal_asset_id,allocation_percent) values ($1,$2,$3,100)", [owner, goal, asset]);
+    await db.query("update public.financial_goals set status='archived' where id=$1", [goal]);
+    await assert.rejects(save("yearly", 100, "2027-01-05"), /Restore the archived goal/);
+    await db.query("update public.financial_goals set status='active' where id=$1", [goal]);
+    await db.query("delete from public.asset_allocations where goal_id=$1", [goal]);
+    await db.query("delete from public.financial_accounts where id=$1", [account]);
+    assert.equal((await db.query("select count(*)::int as n from public.investment_funding_schedules")).rows[0].n, 0);
+  } finally {
+    await db.close();
+  }
+});
+
 test("broker estimates are owner-scoped, validated and reversible without changing broker data or bank balance", async () => {
   const db = new PGlite();
   const owner = "00000000-0000-4000-8000-000000000001";

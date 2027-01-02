@@ -1,4 +1,7 @@
 import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2";
+import { kiteConnectionNeedsLogin } from "./kite-connection.js";
+
+const expiredKiteSessionMessage = "Your Kite session has expired. Use Sync holdings to sign in to Zerodha again, then retry Coin sync.";
 
 export type KiteMode = "mock" | "live";
 
@@ -325,7 +328,21 @@ async function fetchKiteArray(path: string, accessToken: string, resource: strin
       },
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`Kite ${resource} request failed.`);
+    if (!response.ok) {
+      let failure: unknown;
+      try {
+        failure = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      if (response.status === 401 || (isRecord(failure) && failure.error_type === "TokenException")) {
+        throw new Error(expiredKiteSessionMessage);
+      }
+      if (isRecord(failure) && failure.error_type === "PermissionException") {
+        throw new Error("Kite denied access to Coin data. Check your Kite API app permissions and subscription.");
+      }
+      throw new Error(`Kite ${resource} request failed (HTTP ${response.status}).`);
+    }
     const payload: unknown = await response.json();
     if (!isRecord(payload) || payload.status !== "success" || !Array.isArray(payload.data)) {
       throw new Error(`Kite returned an invalid ${resource} response.`);
@@ -463,11 +480,13 @@ export interface CoinSyncResult {
 export async function syncCoinHoldings(admin: SupabaseClient, userId: string): Promise<CoinSyncResult> {
   const { data: connection, error: connectionError } = await admin
     .from("zerodha_connections")
-    .select("mode, encrypted_access_token")
+    .select("mode, encrypted_access_token, token_expires_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (connectionError) throw new Error("Could not load the Zerodha connection.");
   if (!connection) throw new Error("No Kite connection found. Please connect to Zerodha first.");
+  if (connection.mode !== currentMode()) throw new Error("The saved connection uses a different Kite mode. Disconnect it before changing modes.");
+  if (kiteConnectionNeedsLogin(connection)) throw new Error(expiredKiteSessionMessage);
 
   const warnings: string[] = [];
   const syncedAt = new Date().toISOString();
@@ -492,18 +511,15 @@ export async function syncCoinHoldings(admin: SupabaseClient, userId: string): P
     ordersCount = 2;
   } else {
     const accessToken = await decryptAccessToken(connection.encrypted_access_token);
-    try {
-      mutualFundHoldings = await fetchLiveMutualFundHoldings(accessToken);
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : "Failed to fetch mutual fund holdings";
-      warnings.push(`Holdings sync failed: ${errorMsg}`);
-    }
+    mutualFundHoldings = await fetchLiveMutualFundHoldings(accessToken);
 
     try {
       const sips = await fetchKiteArray("mf/sips", accessToken, "SIPs");
       sipCount = sips.length;
     } catch (error) {
+      if (error instanceof Error && error.message === expiredKiteSessionMessage) throw error;
       const errorMsg = error instanceof Error ? error.message : "Failed to fetch SIPs";
+      console.error("Coin SIP sync failed:", errorMsg);
       warnings.push(`SIP sync failed: ${errorMsg}`);
     }
 
@@ -511,7 +527,9 @@ export async function syncCoinHoldings(admin: SupabaseClient, userId: string): P
       const orders = await fetchKiteArray("mf/orders", accessToken, "orders");
       ordersCount = orders.length;
     } catch (error) {
+      if (error instanceof Error && error.message === expiredKiteSessionMessage) throw error;
       const errorMsg = error instanceof Error ? error.message : "Failed to fetch orders";
+      console.error("Coin orders sync failed:", errorMsg);
       warnings.push(`Orders sync failed: ${errorMsg}`);
     }
   }

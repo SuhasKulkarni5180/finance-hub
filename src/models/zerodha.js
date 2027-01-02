@@ -29,7 +29,7 @@ export function parseZerodhaActionResult(value) {
   if (value.ordersWindowDays !== undefined && (!Number.isInteger(value.ordersWindowDays) || value.ordersWindowDays <= 0)) {
     throw new Error("The Kite service returned an invalid orders window.");
   }
-  if (value.warnings !== undefined && !Array.isArray(value.warnings)) {
+  if (value.warnings !== undefined && (!Array.isArray(value.warnings) || value.warnings.some((warning) => typeof warning !== "string"))) {
     throw new Error("The Kite service returned invalid warnings.");
   }
 

@@ -1,5 +1,6 @@
 import { dataTable, escapeHtml, metricCard, metricGrid, money, pageHeading, sectionTitle } from "../components/finance-ui.js";
 import { getInvestmentAssetRecords, getLiquidAssetRecords, holdingValues } from "../models/finance.js";
+import { fundingFrequencies } from "../models/funding-schedule.js";
 import { formatGoalName, formatInvestmentName } from "../lib/name-formatting.js";
 import { getDemoInvestmentData } from "./demo-investments.js";
 import { isGoalAchieved, isInvestmentLinkedToArchivedGoal } from "../models/goals.js";
@@ -110,6 +111,23 @@ export function cacheInvestmentAssets(data) {
 
 export function getInvestmentAsset(type, recordId) {
   return investmentAssetCache.get(`${type}:${recordId}`) || null;
+}
+
+export function renderFundingScheduleDialog(asset, schedule) {
+  return `<form id="investment-funding-form" class="finance-dialog-form">
+    <div class="finance-dialog-header"><h2 id="investment-funding-title">Funding schedule</h2></div>
+    <p>${escapeHtml(asset.name)}. One schedule applies to this investment across its linked goals.</p>
+    <label class="form-field"><span>Frequency</span><select name="frequency" required>
+      <option value="">Choose frequency</option>${fundingFrequencies.map(([value, label]) =>
+        `<option value="${value}"${schedule?.frequency === value ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+    <div data-funding-installment>
+      <label class="form-field"><span>Amount per installment (₹)</span><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escapeHtml(schedule?.amount ?? "")}"></label>
+      <label class="form-field"><span>First installment due date</span><input name="first_due_date" type="date" value="${escapeHtml(schedule?.first_due_date ?? "")}"></label>
+    </div>
+    <p class="statement-upload-note">Flexible investments are excluded from discipline scoring. Scheduled installments are checked only once due, over the current and previous two months. Payments after the previous due date through this due date count; extra payments do not cover other installments. Changing a schedule recalculates this window.</p>
+    <p class="finance-dialog-error" role="alert" hidden></p>
+    <div class="finance-dialog-footer"><button type="button" class="secondary-button" data-cancel-funding>Cancel</button><button type="submit" class="primary-button">Save schedule</button></div>
+  </form>`;
 }
 
 function renderAssetRows(assets) {
@@ -240,6 +258,14 @@ function renderInvestmentPage(data, demo) {
     const deleteBtn = `<button class="link-button danger-link" type="button" data-action="delete-investment-asset" data-asset-type="${asset.type}" data-record-id="${escapeHtml(asset.recordId)}" data-asset-name="${escapeHtml(asset.name)}">Delete</button>`;
     return `<tr><td>${escapeHtml(asset.name)}${asset.pending ? '<span class="table-secondary">Includes estimate; sync required</span>' : ""}</td><td>${money(asset.value)}</td><td>${goalDisplay}</td><td>${editBtn} ${deleteBtn}</td></tr>`;
   });
+  const scheduleRows = assets.filter((asset) => asset.goalAllocations.some((goal) => goal.status === "active" && !goal.achieved)).map((asset) => {
+    const schedule = (data.fundingSchedules || []).find((row) => row.goal_asset_id === asset.goalAssetId);
+    const label = asset.recordKind === "retirement" ? "Latest balance growth"
+      : schedule ? fundingFrequencies.find(([value]) => value === schedule.frequency)?.[1] || "Invalid schedule" : "Set up schedule";
+    const detail = schedule && schedule.frequency !== "flexible" ? ` · ${money(schedule.amount)} · first due ${escapeHtml(schedule.first_due_date)}` : "";
+    const manage = asset.recordKind === "retirement" ? "Automatic" : `<button type="button" class="link-button" data-funding-asset="${escapeHtml(asset.goalAssetId)}"${data.fundingSchedulesAvailable === false ? " disabled" : ""}>${schedule ? "Edit schedule" : "Set up schedule"}</button>`;
+    return `<tr><td>${escapeHtml(asset.name)}</td><td>${escapeHtml(label)}${detail}</td><td>${manage}</td></tr>`;
+  });
   
   const demoAssetsValue = demo
     ? demoHoldings.reduce((sum, holding) => sum + holdingValues(holding).value, 0) + demoDeposits.reduce((sum, deposit) => sum + deposit.value, 0)
@@ -274,6 +300,7 @@ function renderInvestmentPage(data, demo) {
       metricCard("Broker returns", `${totalPnl >= 0 ? "+" : "−"}${money(Math.abs(totalPnl))}`, `${totalPnl >= 0 ? "↗" : "↘"} ${returnPercent}% on synced holdings`)
     ])}
     ${!demo && investmentAssets.length ? `<section class="card">${sectionTitle("All assets & goals")}${dataTable(["ASSET", "CURRENT VALUE", "GOAL ASSIGNMENT", "MANAGE"], allAssetsRows, "No assets added yet.")}</section>` : ""}
+    ${!demo ? `<section class="card">${sectionTitle("Funding schedules")}<p class="subheading">Set the frequency for each active goal-linked investment. Flexible funding is not penalized.${data.fundingSchedulesAvailable === false ? " Apply the latest database migration to configure schedules." : ""}</p>${dataTable(["INVESTMENT", "SCHEDULE", "MANAGE"], scheduleRows, "No active, under-target goal-linked investments.")}</section>` : ""}
     <section class="card">${sectionTitle(demo ? "Sample liquid assets" : "Liquid assets")}${pendingDisplay}${liquidAssets.length || demo ? renderAssetRows(liquidAssets) : '<div class="empty-state"><p>No liquid assets. Bank accounts appear here. Goal-linked investments appear in their respective goal sections.</p></div>'}</section>
     <section class="card">${sectionTitle("Broker holdings", demo ? '<span class="sample-label">Sample data</span>' : mockConnection ? '<span class="sample-label">Mock Kite data</span>' : "")}${calculations.some((item) => item.pending > 0) ? '<p class="statement-upload-note">Estimates are added to invested and market values but not units. Sync does not reconcile them: after syncing, check the broker values and use Remove broker estimate in Expenses for purchases already included to avoid double-counting.</p>' : ""}${dataTable(["ASSET", "TYPE", "UNITS", "INVESTED VALUE", "MARKET VALUE", "UNREALIZED P/L"], holdingRows, "No broker holdings synced yet.")}</section>
     ${demo ? "" : `<section class="card">${sectionTitle("Brokerage accounts")}${dataTable(["ACCOUNT", "SOURCE", "BALANCE"], accountRows, "No linked brokerage accounts saved yet.")}</section>`}
@@ -284,6 +311,7 @@ function renderInvestmentPage(data, demo) {
     ${demo && unallocatedAssets.length ? `<section class="card">${sectionTitle("Sample assets you added")}${renderAssetsByClass(unallocatedAssets)}</section>` : ""}
     ${demo ? "" : `<section class="card connect-card"><div><h3>Zerodha Kite</h3><p>${mockConnection ? "Mock mode is active. These imported values are illustrative, not live portfolio data." : "Connect securely through Kite OAuth. Your API secret and access token stay on the server."}</p></div>${zerodhaLinked ? '<button class="secondary-button" data-action="disconnect-zerodha">Disconnect</button>' : ""}<button class="secondary-button" data-action="connect">${zerodhaLinked ? "Sync holdings" : "Connect account"}</button></section>
     ${zerodhaLinked ? `<section class="card connect-card"><div><h3>Zerodha Coin</h3><p>Sync your Coin mutual-fund holdings, SIPs, and recent orders into Finance Hub. These are linked to your existing Kite connection.</p></div><button class="secondary-button" data-action="sync-coin">Sync Coin data</button></section>` : ""}`}
+    <dialog class="finance-dialog" id="investment-funding-dialog" aria-labelledby="investment-funding-title"></dialog>
     <dialog class="finance-dialog" id="investment-asset-dialog"></dialog>`;
 }
 

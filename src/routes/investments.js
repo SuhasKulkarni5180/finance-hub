@@ -1,13 +1,58 @@
-import { isDemoMode, showToast } from "../app.js";
+import { getAuthenticatedUserId, isDemoMode, showToast } from "../app.js";
 import {
   getInvestmentAsset,
   getInvestmentWorkspaceData,
-  renderInvestmentAssetDialog
+  renderInvestmentAssetDialog,
+  renderFundingScheduleDialog,
+  cacheInvestmentAssets
 } from "../modules/investments.js";
-import { saveFinancialAssetWithGoal, deleteFinancialAccount, deleteInvestmentHolding } from "../services/finance.js";
+import { saveFinancialAssetWithGoal, deleteFinancialAccount, deleteInvestmentHolding, saveInvestmentFundingSchedule } from "../services/finance.js";
+import { validateFundingSchedule } from "../models/funding-schedule.js";
 import { saveDemoInvestment } from "../modules/demo-investments.js";
 
 let saveBusy = false;
+let fundingAssignment = null;
+let fundingBusy = false;
+
+function updateFundingFields(form) {
+  const scheduled = form.elements.frequency.value !== "flexible";
+  form.querySelector("[data-funding-installment]").hidden = !scheduled;
+  for (const name of ["amount", "first_due_date"]) {
+    form.elements[name].required = scheduled;
+    form.elements[name].disabled = !scheduled;
+  }
+}
+
+async function saveFundingSchedule(event) {
+  event.preventDefault();
+  if (fundingBusy || !fundingAssignment) return;
+  const form = event.target;
+  const assignment = fundingAssignment;
+  const errorElement = form.querySelector('[role="alert"]');
+  const buttons = form.querySelectorAll("button");
+  fundingBusy = true;
+  buttons.forEach((button) => { button.disabled = true; });
+  errorElement.hidden = true;
+  try {
+    const schedule = validateFundingSchedule({
+      frequency: form.elements.frequency.value, amount: form.elements.amount.value,
+      first_due_date: form.elements.first_due_date.value
+    });
+    await saveInvestmentFundingSchedule(assignment.id, schedule, assignment.owner);
+    form.closest("dialog").close();
+    if (getAuthenticatedUserId() === assignment.owner) {
+      document.dispatchEvent(new CustomEvent("financehub:refresh"));
+      showToast("Funding schedule saved.");
+    }
+  } catch (error) {
+    console.error("Could not save funding schedule:", error);
+    errorElement.textContent = error.message || "Could not save this funding schedule.";
+    errorElement.hidden = false;
+  } finally {
+    fundingBusy = false;
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
 
 function investmentDialog() {
   return document.querySelector("#main-content #investment-asset-dialog");
@@ -188,6 +233,26 @@ async function deleteInvestmentAsset(recordId, assetType) {
 
 export function initializeInvestmentRoutes() {
   document.addEventListener("click", (event) => {
+    const funding = event.target.closest("[data-funding-asset]");
+    if (funding && !fundingBusy) {
+      const data = getInvestmentWorkspaceData();
+      const owner = getAuthenticatedUserId();
+      const dialog = document.querySelector("#investment-funding-dialog");
+      if (!owner || !data || !dialog) return showToast("Sign in and reload Investments to set a schedule.");
+      if (data.fundingSchedulesAvailable === false) return showToast("Funding schedules require the latest database migration.");
+      const asset = cacheInvestmentAssets(data).find((item) => item.goalAssetId === funding.dataset.fundingAsset);
+      if (!asset) return showToast("This investment is no longer available.");
+      if (asset.goalAllocations.some((goal) => goal.status === "archived")) return showToast("Restore the archived goal before changing this schedule.");
+      fundingAssignment = { id: asset.goalAssetId, owner };
+      dialog.innerHTML = renderFundingScheduleDialog(asset, (data.fundingSchedules || []).find((row) => row.goal_asset_id === asset.goalAssetId));
+      updateFundingFields(dialog.querySelector("form"));
+      dialog.showModal();
+      return;
+    }
+    if (event.target.closest("[data-cancel-funding]") && !fundingBusy) {
+      document.querySelector("#investment-funding-dialog")?.close();
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (button?.dataset.action === "add-investment-asset") {
       openAssetDialog(null, "savings_account", ["savings_account", "rd", "fd", "mutual_fund", "stocks"]);
@@ -213,12 +278,17 @@ export function initializeInvestmentRoutes() {
   });
 
   document.addEventListener("change", (event) => {
+    if (event.target.matches("#investment-funding-form [name='frequency']")) updateFundingFields(event.target.form);
     if (event.target.matches("#investment-asset-form [name='assetType'], #investment-asset-form [name='goalMode']")) {
       updateAssetFormVisibility(event.target.form);
     }
   });
 
   document.addEventListener("submit", (event) => {
+    if (event.target.id === "investment-funding-form") void saveFundingSchedule(event);
     if (event.target.id === "investment-asset-form") void saveAsset(event);
   });
+  document.addEventListener("cancel", (event) => {
+    if (event.target.id === "investment-funding-dialog" && fundingBusy) event.preventDefault();
+  }, true);
 }
